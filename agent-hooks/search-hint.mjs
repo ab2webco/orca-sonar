@@ -145,15 +145,17 @@ function advice(text) {
     return (
       `Sonar keeps a search index of this repository. \`orca sonar symbol ${query}\` shows where ` +
       `${query} is declared and \`orca sonar find ${query}\` lists the lines that mention it, ` +
-      'in a fraction of a second and with far less output than grep. Keep grep or rg for ' +
+      'printing only `path:line` and the line, so it costs far fewer tokens than grep. It ' +
+      'saves tokens, not time: a lookup is no quicker than grep. Keep grep or rg for ' +
       'regular expressions, context lines or ignored files (see the orca-sonar skill).'
     )
   }
   if (WORDS.test(query)) {
     return (
       `Sonar keeps a search index of this repository. \`orca sonar find ${query}\` lists the ` +
-      'lines that contain every one of those words, in a fraction of a second and with far ' +
-      'less output than grep. Keep grep or rg for regular expressions, context lines or ' +
+      'lines that contain every one of those words, printing only `path:line` and the line, ' +
+      'so it costs far fewer tokens than grep. It saves tokens, not time: a lookup is no ' +
+      'quicker than grep. Keep grep or rg for regular expressions, context lines or ' +
       'ignored files (see the orca-sonar skill).'
     )
   }

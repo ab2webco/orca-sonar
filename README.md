@@ -1,9 +1,9 @@
 # Sonar for Orca Lab
 
 Sonar lets your agents find where something lives in a repository without
-grep. It keeps a search index of each worktree and answers a lookup in a
-fraction of a second with only `path:line` and the matching line, so agents
-spend far fewer tokens looking around.
+grep. It keeps a search index of each worktree and answers a lookup with only
+`path:line` and the matching line, so agents spend far fewer tokens looking
+around. It saves tokens, not time: a lookup is no quicker than grep.
 
 - `orca sonar find invoice total`: lines that contain every word.
 - `orca sonar symbol parseInvoice`: where a function, class, interface, type or
@@ -83,8 +83,8 @@ plugin ships a skill, Orca asks for your consent again on every update.
 2. Run _Sonar: Refresh_ from the command palette (or wait for the next agent
    activity). The Sonar card in Settings lists your local workspaces.
 3. Press **Build index** on one of them (on an older Orca, then run
-   _Sonar: Refresh_). The first build of a large repository can take around 20
-   seconds; later updates only re-read files that changed, and a binary or
+   _Sonar: Refresh_). The first build of a large repository can take from
+   seconds to several minutes; later updates only re-read files that changed, and a binary or
    oversized file is read again only after it changes.
 4. From a terminal in that worktree, run `orca sonar symbol <a function you
 know>`. You should get its `path:line` back, and the lookup shows up on the

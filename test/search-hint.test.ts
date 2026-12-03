@@ -119,3 +119,13 @@ test('input the hook cannot read is ignored without failing the tool call', () =
   assert.equal(result.status, 0)
   assert.equal(result.stdout, '')
 })
+
+test('the advice promises what Sonar measures, fewer tokens than grep, and no speed', () => {
+  const data = userData()
+
+  for (const advice of [hint(data, grep('parseInvoice')), hint(data, grep('invoice total'))]) {
+    assert.ok(advice)
+    assert.match(advice, /tokens/)
+    assert.doesNotMatch(advice, /fraction of a second|faster|instant/i)
+  }
+})

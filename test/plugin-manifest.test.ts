@@ -94,6 +94,16 @@ test('the skill names itself, stays small enough for Orca to serve and tells age
   assert.match(skill, /Unknown command: sonar/)
 })
 
+test('the skill and the listing promise fewer tokens, which Sonar measures, and no speed', () => {
+  const skill = readFileSync(join(root, 'skills', 'orca-sonar', 'SKILL.md'), 'utf8')
+  const description = String(manifest().description)
+
+  for (const text of [skill, description]) {
+    assert.match(text, /tokens/)
+    assert.doesNotMatch(text, /fraction of a second|\bfast\b|faster|instant/i)
+  }
+})
+
 test('the repository ships an MIT license held by Ab2Web', () => {
   const license = readFileSync(join(root, 'LICENSE'), 'utf8')
 
