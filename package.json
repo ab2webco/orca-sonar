@@ -2,7 +2,7 @@
   "name": "orca-sonar",
   "version": "0.3.0",
   "private": true,
-  "description": "Orca plugin: fast file and symbol lookup for agents with fewer tokens",
+  "description": "Orca plugin: file and symbol lookup for agents with fewer tokens",
   "license": "MIT",
   "type": "module",
   "engines": {

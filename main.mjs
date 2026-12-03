@@ -20,6 +20,7 @@ export default function activate(orca) {
       resolveUserDataDir(process.env, process.platform, homedir()),
     home: homedir(),
     baseEnv: process.env,
+    platform: process.platform,
     now: () => new Date()
   })
 

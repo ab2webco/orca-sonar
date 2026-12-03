@@ -70,6 +70,7 @@ interface Fixture {
   readonly calls: Call[]
   clock: Date
   env: Record<string, string>
+  platform: NodeJS.Platform
   /** When set, an `index` run waits for it, so a test can look at the running state. */
   indexGate: Promise<void> | null
   respond: (command: string, args: readonly string[], input: string | undefined) => RunResult
@@ -105,6 +106,7 @@ function fixture(): Fixture {
     calls: [],
     clock: NOW,
     env: {},
+    platform: 'darwin',
     indexGate: null,
     respond: defaultResponse,
     host: {
@@ -148,6 +150,7 @@ function workerFor(state: Fixture) {
     userDataDir: USER_DATA,
     home: HOME,
     baseEnv: { PATH: '/usr/bin', ELECTRON_RUN_AS_NODE: '1', ...state.env },
+    platform: state.platform,
     now: () => state.clock
   })
 }
@@ -247,6 +250,80 @@ test('without the orca command the list cannot be read and the state says so', a
 
   assert.equal(stored(state).problem, 'orca-cli-missing')
   assert.deepEqual(stored(state).workspaces, [])
+})
+
+/** GNOME's screen reader, which owns a bare `orca` on Linux and rejects Orca's arguments. */
+const SCREEN_READER: RunResult = {
+  kind: 'exited',
+  code: 2,
+  stdout: '',
+  stderr: 'orca: error: Los siguientes argumentos no son validos: worktree list --json'
+}
+
+/** Answers as Orca's CLI only under `cli`; a bare `orca` is the screen reader. */
+function orcaCliAt(cli: string): Fixture['respond'] {
+  return (command, args, input) => {
+    if (command === 'orca') return SCREEN_READER
+    if (command === cli && args[0] === 'worktree') return ok(JSON.stringify(WORKTREES))
+    if (command === cli && args[0] === 'sonar') return ok('Usage: orca sonar')
+    return defaultResponse(command, args, input)
+  }
+}
+
+test('the worker runs the Orca CLI that Orca names in ORCA_CLI_PATH, never a bare orca', async () => {
+  const cli = '/opt/Orca Lab/resources/bin/orca-ide'
+  const state = fixture()
+  state.platform = 'linux'
+  state.env = { ORCA_CLI_PATH: cli }
+  state.respond = orcaCliAt(cli)
+
+  await (
+    await workerFor(state).wake({ force: true })
+  ).done
+
+  assert.equal(stored(state).problem, undefined)
+  assert.equal(stored(state).workspaces.length, 2)
+  assert.equal(stored(state).sonarCommand, 'available')
+  assert.deepEqual(
+    state.calls.filter((call) => call.command === 'orca'),
+    []
+  )
+})
+
+test('on Linux without ORCA_CLI_PATH the worker runs orca-ide, not the screen reader', async () => {
+  const state = fixture()
+  state.platform = 'linux'
+  state.respond = orcaCliAt('orca-ide')
+
+  await (
+    await workerFor(state).wake({ force: true })
+  ).done
+
+  assert.equal(stored(state).problem, undefined)
+  assert.equal(stored(state).workspaces.length, 2)
+  assert.deepEqual(
+    state.calls.filter((call) => call.command === 'orca'),
+    []
+  )
+})
+
+test("the probe reports orca sonar only from Orca's CLI, not the screen reader's help", async () => {
+  const state = fixture()
+  state.platform = 'linux'
+  state.respond = (command, args, input) => {
+    // The screen reader prints its own help for --help and exits 0.
+    if (command === 'orca' && args.includes('--help')) return ok('Usage: orca [OPTION...]')
+    if (command === 'orca-ide' && args[0] === 'sonar') {
+      return { kind: 'exited', code: 1, stdout: '', stderr: 'Unknown command: sonar' }
+    }
+    return orcaCliAt('orca-ide')(command, args, input)
+  }
+
+  await (
+    await workerFor(state).wake({ force: true })
+  ).done
+
+  assert.equal(stored(state).sonarCommand, 'missing')
 })
 
 test('without node the worktrees are listed and the state says node is missing', async () => {

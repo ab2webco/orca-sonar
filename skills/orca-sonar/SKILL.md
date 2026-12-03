@@ -6,9 +6,10 @@ description: Find where a word, string or declaration lives in the current repos
 # Sonar: look things up without grep
 
 Sonar keeps a search index of the current worktree in Orca's data folder, never
-inside the repository. A lookup costs a fraction of a second and returns only
-`path:line` plus the matching line, so it uses far fewer tokens than grep
-output or opening files to look around.
+inside the repository. A lookup returns only `path:line` plus the matching
+line, so it uses far fewer tokens than grep output or opening files to look
+around. It saves tokens, not time: a lookup is no quicker than grep, and takes
+longer while the index catches up with changed files.
 
 ## When to use it
 
@@ -34,7 +35,7 @@ Run it from anywhere inside the worktree, or pass `--root <path>`.
 ## How it behaves
 
 - The first lookup in a worktree builds the index; on a large repository that
-  can take around 20 seconds. Later lookups only re-read files that changed.
+  can take from seconds to several minutes. Later lookups only re-read files that changed.
 - `symbol` matches the exact name, ignoring case. `find` matches whole words
   (identifiers count as one word, `snake_case` included).
 - It never writes inside the repository, so `git status` stays the same.
