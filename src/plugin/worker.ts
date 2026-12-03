@@ -35,6 +35,7 @@ export interface WorkerOptions {
   /** The user's home folder, where Claude Code and Codex keep their configuration. */
   readonly home: string
   readonly baseEnv: Readonly<Record<string, string | undefined>>
+  readonly platform: NodeJS.Platform
   readonly now: () => Date
 }
 
@@ -114,6 +115,18 @@ export function agentsPermissions(
     ...writable.map((path) => `--allow-fs-write=${path}`),
     '--disable-warning=SecurityWarning'
   ]
+}
+
+/**
+ * Orca's own CLI. Orca names its launcher in ORCA_CLI_PATH; an Orca too old to
+ * set it leaves the installed name, which on Linux is `orca-ide` because a bare
+ * `orca` there is GNOME's screen reader.
+ */
+export function orcaCliCommand(
+  env: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform
+): string {
+  return env.ORCA_CLI_PATH || (platform === 'linux' ? 'orca-ide' : 'orca')
 }
 
 /** Node's own warnings, which can precede the CLI's message on stderr. */
@@ -250,8 +263,9 @@ export function createWorker(options: WorkerOptions): Worker {
     return next
   }
 
+  const orcaCli = orcaCliCommand(options.baseEnv, options.platform)
   const runOrca = (args: readonly string[]): Promise<RunResult> =>
-    run('orca', args, { env, timeoutMs: ORCA_TIMEOUT_MS })
+    run(orcaCli, args, { env, timeoutMs: ORCA_TIMEOUT_MS })
 
   const listWorktrees = async (): Promise<WorktreeList> => {
     const result = await runOrca(['worktree', 'list', '--json'])
