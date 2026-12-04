@@ -178,6 +178,14 @@ npm run typecheck
 npm test
 ```
 
+To time Sonar against `git grep` on a repository (full build, warm lookups, a lookup right
+after edits, and the first lookup in a new worktree), in throwaway worktrees and a throwaway
+data folder:
+
+```sh
+node scripts/benchmark.ts --repo <git repository> --find "two words" --symbol SomeName
+```
+
 Screenshots of both panels in every state, at 1440, 768, 390 and 320 px, light
 and dark, Spanish and English. Playwright and the images live outside the
 plugin folder, because Orca hashes and copies everything inside it:
