@@ -69,6 +69,7 @@ test('index reports what it did and find --json returns file, line and text', as
   assert.deepEqual(JSON.parse(found.stdout), {
     command: 'find',
     query: 'parseInvoice',
+    freshness: { current: true, unchecked: 0 },
     results: [
       { path: 'src/invoice.ts', line: 1, text: 'export function parseInvoice(raw: string) {' }
     ]
@@ -88,6 +89,7 @@ test('symbol --json returns the declaration kind and line', async () => {
   assert.deepEqual(JSON.parse(found.stdout), {
     command: 'symbol',
     query: 'parseinvoice',
+    freshness: { current: true, unchecked: 0 },
     results: [{ path: 'src/invoice.ts', line: 1, name: 'parseInvoice', kind: 'function' }]
   })
 })

@@ -52,19 +52,21 @@ after(() => {
   rmSync(base, { recursive: true, force: true })
 })
 
-test('while another process updates the index, find answers from it as it is and says so', async () => {
+test('while another process updates the index, lookups answer at once, a file added meanwhile included', async () => {
   writeFileSync(join(workspace, 'src', 'second.ts'), 'export function secondOne() {}\n')
   const other = tryRefreshLock(indexPath)
   assert.ok(other)
   try {
     const known = await run(['find', 'firstOne'])
-    const unseen = await run(['symbol', 'secondOne', '--json'])
+    const added = await run(['symbol', 'secondOne', '--json'])
 
     assert.equal(known.code, 0)
     assert.equal(known.stdout, 'src/first.ts:1  export function firstOne() {}\n')
-    assert.match(known.stderr, /Another Sonar process is updating this index/)
-    assert.equal(unseen.code, 0)
-    assert.deepEqual((JSON.parse(unseen.stdout) as { results: unknown[] }).results, [])
+    assert.equal(known.stderr, '')
+    assert.equal(added.code, 0)
+    assert.deepEqual((JSON.parse(added.stdout) as { results: unknown[] }).results, [
+      { path: 'src/second.ts', line: 1, name: 'secondOne', kind: 'function' }
+    ])
   } finally {
     other.release()
   }
