@@ -9,6 +9,12 @@ import type { Workspace } from './workspace.ts'
 /** Files above this size are not indexed: they are rarely code worth searching. */
 export const MAX_FILE_BYTES = 1024 * 1024
 
+/**
+ * Files written per transaction. One commit per file made a first build of a large repository
+ * take over an hour on a spinning disk; a batch that a killed build leaves behind is kept.
+ */
+export const REFRESH_BATCH_FILES = 500
+
 /** Bytes checked for a NUL, the usual sign of binary content. */
 const BINARY_PROBE_BYTES = 8000
 
@@ -31,7 +37,7 @@ export interface RefreshSummary {
 /**
  * Brings the index up to date with the files on disk. A file is read only when
  * its modification time or size changed, so a refresh on an unchanged tree
- * reads nothing but metadata.
+ * reads nothing but metadata. Files are written in batches of `REFRESH_BATCH_FILES`.
  */
 export async function refreshIndex(
   index: IndexStore,
@@ -45,38 +51,45 @@ export async function refreshIndex(
   let indexed = 0
   let unchanged = 0
 
-  for (const path of present) {
+  const visit = (path: string): void => {
     const absolute = join(workspace.root, ...path.split('/'))
     const stats = statSync(absolute, { throwIfNoEntry: false })
     if (stats === undefined || !stats.isFile()) {
-      continue
+      return
     }
     seen.add(path)
 
     const record = known.get(path)
     if (record?.mtimeMs === stats.mtimeMs && record.size === stats.size) {
       unchanged++
-      continue
+      return
     }
     const skip = skipped.get(path)
     if (skip?.mtimeMs === stats.mtimeMs && skip.size === stats.size) {
-      continue
+      return
     }
     const file = { path, mtimeMs: stats.mtimeMs, size: stats.size }
     if (stats.size > MAX_FILE_BYTES) {
       skipFile(index, file)
-      continue
+      return
     }
 
     const content = readFileSync(absolute)
     if (content.subarray(0, BINARY_PROBE_BYTES).includes(0)) {
       skipFile(index, file)
-      continue
+      return
     }
 
     const lines = content.toString('utf8').split(/\r?\n/)
     replaceFile(index, file, lines, extractSymbols(path, lines))
     indexed++
+  }
+
+  for (let start = 0; start < present.length; start += REFRESH_BATCH_FILES) {
+    const batch = present.slice(start, start + REFRESH_BATCH_FILES)
+    index.transaction(() => {
+      batch.forEach(visit)
+    })
   }
 
   let removed = 0
@@ -99,6 +112,8 @@ export async function refreshIndex(
     ROOT_KEY,
     workspace.root
   ])
+  // A batch's last segment merge frees pages nothing reuses; a no-op on indexes without auto_vacuum.
+  index.exec('PRAGMA incremental_vacuum')
 
   return { indexed, unchanged, removed }
 }

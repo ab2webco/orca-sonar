@@ -84,8 +84,9 @@ plugin ships a skill, Orca asks for your consent again on every update.
    activity). The Sonar card in Settings lists your local workspaces.
 3. Press **Build index** on one of them (on an older Orca, then run
    _Sonar: Refresh_). The first build of a large repository can take from
-   seconds to several minutes; later updates only re-read files that changed, and a binary or
-   oversized file is read again only after it changes.
+   seconds to a few minutes; later updates only re-read files that changed, and a binary or
+   oversized file is read again only after it changes. Files are written 500 at a time, so a
+   build that is stopped keeps what it finished and the next one goes on from there.
 4. From a terminal in that worktree, run `orca sonar symbol <a function you
 know>`. You should get its `path:line` back, and the lookup shows up on the
    Sonar page in the sidebar.
