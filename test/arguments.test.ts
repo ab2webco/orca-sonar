@@ -10,7 +10,8 @@ test('reads the command, its words and the shared options', () => {
     root: undefined,
     limit: 5,
     warmup: false,
-    stdin: false
+    stdin: false,
+    background: false
   })
 })
 
@@ -22,7 +23,8 @@ test('reads --root and defaults to no command options', () => {
     root: '/work/repo',
     limit: undefined,
     warmup: false,
-    stdin: false
+    stdin: false,
+    background: false
   })
 })
 

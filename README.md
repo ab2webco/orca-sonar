@@ -140,7 +140,8 @@ node bin/orca-sonar.ts agents remove     # take that out again
 
 Options: `--root <path>` (default: current folder), `--limit <n>` (default 20),
 `--json`, `--warmup` (for `index`: skip when the background build is switched
-off), `--stdin` (for `status`: one workspace root per line; for `prune`: the index
+off), `--background` (for `index`: skip while another process updates the index
+or agents are switched off), `--stdin` (for `status`: one workspace root per line; for `prune`: the index
 paths of the live workspaces), `-h`/`--help`.
 Orca's own background build runs `index` with `ORCA_SONAR_WARMUP=1` in the
 environment, which works like `--warmup`. Messages follow Orca's language
