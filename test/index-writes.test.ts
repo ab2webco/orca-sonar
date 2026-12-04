@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { removeFile, replaceFile } from '../src/core/index-files.ts'
 import { openIndex, type IndexStore } from '../src/core/index-store.ts'
 import { REFRESH_BATCH_FILES, refreshIndex } from '../src/core/refresh-index.ts'
@@ -135,6 +136,41 @@ test('forgetting a file binds its line range as integers, so FTS5 seeks to it in
       ['bigint', 'bigint']
     )
     assert.equal(findLines(index, 'const', 5).length, 0)
+  } finally {
+    index.close()
+  }
+})
+
+test('reopening an index writes nothing, so a lookup never waits for the disk to open it', async () => {
+  const path = join(tempDir(), 'index.sqlite')
+  openIndex(path).close()
+  const before = statSync(path)
+  await sleep(20)
+
+  openIndex(path).close()
+
+  const after = statSync(path)
+  assert.equal(after.mtimeMs, before.mtimeMs)
+  assert.equal(after.size, before.size)
+})
+
+test('a refresh of an unchanged tree opens no transaction', async () => {
+  const base = tempDir()
+  const root = join(base, 'project')
+  mkdirSync(root)
+  for (let n = 0; n < 3; n++) {
+    writeFileSync(join(root, `f${String(n)}.ts`), `export function fn${String(n)}() {}\n`)
+  }
+  const index = openIndex(join(base, 'index.sqlite'))
+  try {
+    const workspace = await resolveWorkspace(root)
+    await refreshIndex(index, workspace)
+    const { store, commits } = countingCommits(index)
+
+    const summary = await refreshIndex(store, workspace)
+
+    assert.deepEqual(summary, { indexed: 0, unchanged: 3, removed: 0 })
+    assert.equal(commits(), 0)
   } finally {
     index.close()
   }

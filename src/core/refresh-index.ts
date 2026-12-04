@@ -1,6 +1,13 @@
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { indexedFiles, removeFile, replaceFile, skipFile, skippedFiles } from './index-files.ts'
+import {
+  indexedFiles,
+  removeFile,
+  replaceFile,
+  skipFile,
+  skippedFiles,
+  type FileRecord
+} from './index-files.ts'
 import type { IndexStore } from './index-store.ts'
 import { extractSymbols } from './symbols.ts'
 import { listWorkspaceFiles } from './file-walk.ts'
@@ -51,44 +58,44 @@ export async function refreshIndex(
   let indexed = 0
   let unchanged = 0
 
-  const visit = (path: string): void => {
+  const changed: { readonly absolute: string; readonly file: FileRecord }[] = []
+  for (const path of present) {
     const absolute = join(workspace.root, ...path.split('/'))
     const stats = statSync(absolute, { throwIfNoEntry: false })
     if (stats === undefined || !stats.isFile()) {
-      return
+      continue
     }
     seen.add(path)
-
     const record = known.get(path)
     if (record?.mtimeMs === stats.mtimeMs && record.size === stats.size) {
       unchanged++
-      return
+      continue
     }
     const skip = skipped.get(path)
-    if (skip?.mtimeMs === stats.mtimeMs && skip.size === stats.size) {
-      return
+    if (skip?.mtimeMs !== stats.mtimeMs || skip.size !== stats.size) {
+      changed.push({ absolute, file: { path, mtimeMs: stats.mtimeMs, size: stats.size } })
     }
-    const file = { path, mtimeMs: stats.mtimeMs, size: stats.size }
-    if (stats.size > MAX_FILE_BYTES) {
+  }
+
+  const write = ({ absolute, file }: (typeof changed)[number]): void => {
+    if (file.size > MAX_FILE_BYTES) {
       skipFile(index, file)
       return
     }
-
     const content = readFileSync(absolute)
     if (content.subarray(0, BINARY_PROBE_BYTES).includes(0)) {
       skipFile(index, file)
       return
     }
-
     const lines = content.toString('utf8').split(/\r?\n/)
-    replaceFile(index, file, lines, extractSymbols(path, lines))
+    replaceFile(index, file, lines, extractSymbols(file.path, lines))
     indexed++
   }
-
-  for (let start = 0; start < present.length; start += REFRESH_BATCH_FILES) {
-    const batch = present.slice(start, start + REFRESH_BATCH_FILES)
+  // Only files that changed are written, so an unchanged tree opens no transaction at all.
+  for (let start = 0; start < changed.length; start += REFRESH_BATCH_FILES) {
+    const batch = changed.slice(start, start + REFRESH_BATCH_FILES)
     index.transaction(() => {
-      batch.forEach(visit)
+      batch.forEach(write)
     })
   }
 
@@ -112,8 +119,10 @@ export async function refreshIndex(
     ROOT_KEY,
     workspace.root
   ])
-  // A batch's last segment merge frees pages nothing reuses; a no-op on indexes without auto_vacuum.
-  index.exec('PRAGMA incremental_vacuum')
+  if (changed.length > 0 || removed > 0) {
+    // A batch's last segment merge frees pages nothing reuses; a no-op without auto_vacuum.
+    index.exec('PRAGMA incremental_vacuum')
+  }
 
   return { indexed, unchanged, removed }
 }

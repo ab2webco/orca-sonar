@@ -169,10 +169,12 @@ export function openIndex(path: string): IndexStore {
   const db = new DatabaseSync(path)
   // NORMAL under WAL can lose the last commits on power loss but never corrupts the file, and the
   // index is rebuilt from the files anyway; FULL waited for the disk on every commit.
-  // auto_vacuum takes effect only on a new file; refreshIndex then gives freed pages back.
-  db.exec(
-    'PRAGMA busy_timeout = 2000; PRAGMA auto_vacuum = INCREMENTAL; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;'
-  )
+  db.exec('PRAGMA busy_timeout = 2000; PRAGMA synchronous = NORMAL;')
+  if (userVersion(db) === 0) {
+    // Only a file not yet written takes it, and setting it on any other rewrites the header.
+    db.exec('PRAGMA auto_vacuum = INCREMENTAL')
+  }
+  db.exec('PRAGMA journal_mode = WAL')
   prepareSchema(db)
 
   const statements = new Map<string, StatementSync>()
