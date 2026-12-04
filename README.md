@@ -171,6 +171,16 @@ extracted from TypeScript, JavaScript and Python declarations. Each worktree
 of a repository has its own index, so uncommitted changes in one never show up
 in another.
 
+A new worktree's first build starts from a copy of the most recently updated
+finished index of another worktree of the same repository. The index records
+each file's content hash (git's blob id), so the build keeps every file whose
+content matches and reads only the ones that differ. Git supplies the hashes of
+unmodified tracked files without reading them; Sonar hashes the rest itself, in
+plain folders too. The same check means a file whose modification time changed
+but whose content did not, after a checkout for example, is not indexed again. A
+search never creates an index, so until that build finishes it reads the files
+directly, as described above.
+
 An index keeps each searchable line's text once, so it takes roughly 1.7 times
 the size of the code it covers (about 210 MB for a 17,000-file, 127 MB
 repository). When an update changes the index format, the old index is deleted
