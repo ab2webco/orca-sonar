@@ -1,6 +1,13 @@
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { indexedFiles, removeFile, replaceFile, skipFile, skippedFiles } from './index-files.ts'
+import {
+  indexedFiles,
+  removeFile,
+  replaceFile,
+  skipFile,
+  skippedFiles,
+  type FileRecord
+} from './index-files.ts'
 import type { IndexStore } from './index-store.ts'
 import { extractSymbols } from './symbols.ts'
 import { listWorkspaceFiles } from './file-walk.ts'
@@ -8,6 +15,12 @@ import type { Workspace } from './workspace.ts'
 
 /** Files above this size are not indexed: they are rarely code worth searching. */
 export const MAX_FILE_BYTES = 1024 * 1024
+
+/**
+ * Files written per transaction. One commit per file made a first build of a large repository
+ * take over an hour on a spinning disk; a batch that a killed build leaves behind is kept.
+ */
+export const REFRESH_BATCH_FILES = 500
 
 /** Bytes checked for a NUL, the usual sign of binary content. */
 const BINARY_PROBE_BYTES = 8000
@@ -31,7 +44,7 @@ export interface RefreshSummary {
 /**
  * Brings the index up to date with the files on disk. A file is read only when
  * its modification time or size changed, so a refresh on an unchanged tree
- * reads nothing but metadata.
+ * reads nothing but metadata. Files are written in batches of `REFRESH_BATCH_FILES`.
  */
 export async function refreshIndex(
   index: IndexStore,
@@ -45,6 +58,7 @@ export async function refreshIndex(
   let indexed = 0
   let unchanged = 0
 
+  const changed: { readonly absolute: string; readonly file: FileRecord }[] = []
   for (const path of present) {
     const absolute = join(workspace.root, ...path.split('/'))
     const stats = statSync(absolute, { throwIfNoEntry: false })
@@ -52,31 +66,37 @@ export async function refreshIndex(
       continue
     }
     seen.add(path)
-
     const record = known.get(path)
     if (record?.mtimeMs === stats.mtimeMs && record.size === stats.size) {
       unchanged++
       continue
     }
     const skip = skipped.get(path)
-    if (skip?.mtimeMs === stats.mtimeMs && skip.size === stats.size) {
-      continue
+    if (skip?.mtimeMs !== stats.mtimeMs || skip.size !== stats.size) {
+      changed.push({ absolute, file: { path, mtimeMs: stats.mtimeMs, size: stats.size } })
     }
-    const file = { path, mtimeMs: stats.mtimeMs, size: stats.size }
-    if (stats.size > MAX_FILE_BYTES) {
-      skipFile(index, file)
-      continue
-    }
+  }
 
+  const write = ({ absolute, file }: (typeof changed)[number]): void => {
+    if (file.size > MAX_FILE_BYTES) {
+      skipFile(index, file)
+      return
+    }
     const content = readFileSync(absolute)
     if (content.subarray(0, BINARY_PROBE_BYTES).includes(0)) {
       skipFile(index, file)
-      continue
+      return
     }
-
     const lines = content.toString('utf8').split(/\r?\n/)
-    replaceFile(index, file, lines, extractSymbols(path, lines))
+    replaceFile(index, file, lines, extractSymbols(file.path, lines))
     indexed++
+  }
+  // Only files that changed are written, so an unchanged tree opens no transaction at all.
+  for (let start = 0; start < changed.length; start += REFRESH_BATCH_FILES) {
+    const batch = changed.slice(start, start + REFRESH_BATCH_FILES)
+    index.transaction(() => {
+      batch.forEach(write)
+    })
   }
 
   let removed = 0
@@ -99,6 +119,10 @@ export async function refreshIndex(
     ROOT_KEY,
     workspace.root
   ])
+  if (changed.length > 0 || removed > 0) {
+    // A batch's last segment merge frees pages nothing reuses; a no-op without auto_vacuum.
+    index.exec('PRAGMA incremental_vacuum')
+  }
 
   return { indexed, unchanged, removed }
 }

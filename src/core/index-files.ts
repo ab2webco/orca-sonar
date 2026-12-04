@@ -89,9 +89,10 @@ export function removeFile(index: IndexStore, path: string): void {
       return
     }
     const fileId = Number(row.id)
+    // BigInt binds as INTEGER; a REAL range made FTS5 scan every line (~0.5 s per file on 20k files).
     index.run('DELETE FROM lines_fts WHERE rowid >= ? AND rowid < ?', [
-      fileId * LINE_SPAN,
-      (fileId + 1) * LINE_SPAN
+      BigInt(fileId * LINE_SPAN),
+      BigInt((fileId + 1) * LINE_SPAN)
     ])
     index.run('DELETE FROM symbols_fts WHERE rowid IN (SELECT id FROM symbols WHERE file_id = ?)', [
       fileId
