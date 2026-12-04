@@ -1,6 +1,6 @@
 import { execFile, type ExecFileException } from 'node:child_process'
 import { statSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 
 export type RunResult =
   | {
@@ -33,15 +33,24 @@ const DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD'
 /** Arguments cmd.exe passes through untouched: no quotes, spaces or metacharacters. */
 const PLAIN_ARGUMENT = /^[\w./:=-]+$/
 
+/** A command script named by its full path, as Orca names its Windows dev launcher. */
+const SCRIPT_PATH = /\.(cmd|bat)$/i
+
+/** cmd.exe expands %VAR% (and !VAR! when delayed expansion is on) inside quotes; a quote ends them. */
+const QUOTABLE_PATH = /^[^"%!\r\n]+$/
+
 export interface Invocation {
   readonly command: string
   readonly args: readonly string[]
+  /** Node must pass args to cmd.exe as written, as it does for `shell: true`. */
+  readonly verbatim?: boolean
 }
 
 /**
  * On Windows `orca` is a command script, which Node only runs through cmd.exe.
  * That route is taken only for plain, fixed arguments; anything else returns
- * null so a path or a name can never be read by cmd.exe as syntax. `node` is an
+ * null so a path or a name can never be read by cmd.exe as syntax. A script
+ * named by its full path is quoted, like Node's `shell: true`. `node` is an
  * executable and runs directly.
  */
 export function windowsInvocation(
@@ -51,6 +60,14 @@ export function windowsInvocation(
 ): Invocation | null {
   if (command === 'node' || /\.exe$/i.test(command)) {
     return { command, args }
+  }
+  if (win32.isAbsolute(command) && SCRIPT_PATH.test(command)) {
+    if (!QUOTABLE_PATH.test(command) || !args.every((part) => PLAIN_ARGUMENT.test(part))) {
+      return null
+    }
+    // Node's own `shell: true` line: /s strips the outer quotes, leaving the path quoted.
+    const line = [`"${command}"`, ...args].join(' ')
+    return { command: comspec, args: ['/d', '/s', '/c', `"${line}"`], verbatim: true }
   }
   if (![command, ...args].every((part) => PLAIN_ARGUMENT.test(part))) {
     return null
@@ -67,6 +84,9 @@ export function findWindowsCommand(
   command: string,
   env: Readonly<Record<string, string | undefined>>
 ): string | null {
+  if (win32.isAbsolute(command)) {
+    return statSync(command, { throwIfNoEntry: false })?.isFile() === true ? command : null
+  }
   const directories = (env.PATH ?? env.Path ?? '').split(';').filter(Boolean)
   const extensions = (env.PATHEXT ?? DEFAULT_PATHEXT).split(';').filter(Boolean)
   for (const directory of directories) {
@@ -116,7 +136,8 @@ export function createProcessRunner(platform: NodeJS.Platform): Runner {
           timeout: options.timeoutMs,
           maxBuffer: MAX_OUTPUT_BYTES,
           encoding: 'utf8',
-          windowsHide: true
+          windowsHide: true,
+          windowsVerbatimArguments: invocation.verbatim === true
         },
         (error, stdout, stderr) => {
           if (error === null) {

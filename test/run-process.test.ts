@@ -56,6 +56,56 @@ test('on Windows a command script runs through cmd.exe only with plain arguments
   assert.equal(windowsInvocation('orca', ['a&b'], 'cmd.exe'), null)
 })
 
+test('on Windows the command script Orca names by its full path runs through cmd.exe, quoted', () => {
+  const launcher = 'C:\\Users\\Ana Ruiz\\AppData\\Roaming\\orca-dev\\cli\\bin\\orca-dev.cmd'
+
+  assert.deepEqual(
+    windowsInvocation(launcher, ['worktree', 'list', '--json'], 'C:\\Windows\\cmd.exe'),
+    {
+      command: 'C:\\Windows\\cmd.exe',
+      args: ['/d', '/s', '/c', `""${launcher}" worktree list --json"`],
+      verbatim: true
+    }
+  )
+  assert.equal(windowsInvocation(launcher, ['a&b'], 'cmd.exe'), null)
+  assert.equal(windowsInvocation('C:\\%TEMP%\\orca-dev.cmd', ['--json'], 'cmd.exe'), null)
+  assert.equal(windowsInvocation('C:\\a"b\\orca-dev.cmd', ['--json'], 'cmd.exe'), null)
+  assert.equal(windowsInvocation('C:\\!PATH!\\orca-dev.cmd', ['--json'], 'cmd.exe'), null)
+})
+
+test(
+  'on Windows a command script named by its full path, spaces included, runs with its arguments',
+  { skip: process.platform === 'win32' ? false : 'cmd.exe runs only on Windows' },
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'orca sonar cli & co '))
+    try {
+      const launcher = join(dir, 'orca-dev.cmd')
+      writeFileSync(launcher, '@echo off\r\necho ran %*\r\n')
+
+      const result = await createProcessRunner('win32')(launcher, ['worktree', 'list', '--json'], {
+        env: { ...env, COMSPEC: process.env.COMSPEC },
+        timeoutMs: 10_000
+      })
+
+      assert.deepEqual(result, {
+        kind: 'exited',
+        code: 0,
+        stdout: 'ran worktree list --json\r\n',
+        stderr: ''
+      })
+      assert.deepEqual(
+        await createProcessRunner('win32')(join(dir, 'missing.cmd'), ['--json'], {
+          env: { ...env, COMSPEC: process.env.COMSPEC },
+          timeoutMs: 10_000
+        }),
+        { kind: 'not-found' }
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+)
+
 test('input is written to the program on standard input', async () => {
   const result = await run(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)'], {
     env,
@@ -75,6 +125,8 @@ test('on Windows a command is looked up on PATH with PATHEXT, so a missing one i
     assert.equal(findWindowsCommand('orca', env), join(dir, 'orca.CMD'))
     assert.equal(findWindowsCommand('orca-sonar-no-such-program', env), null)
     assert.equal(findWindowsCommand('orca', { PATH: dir }), join(dir, 'orca.CMD'))
+    assert.equal(findWindowsCommand(join(dir, 'orca.CMD'), { PATH: '' }), join(dir, 'orca.CMD'))
+    assert.equal(findWindowsCommand(join(dir, 'missing.cmd'), env), null)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
