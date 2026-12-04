@@ -109,6 +109,21 @@ function indexBytes(): number {
   return total
 }
 
+/** Background updates a lookup started hold a lock file; wait them out before measuring or cleaning up. */
+function settle(timeoutMs = 15 * 60_000): number {
+  const started = performance.now()
+  const busy = (dir: string): boolean =>
+    readdirSync(dir, { withFileTypes: true }).some((entry) =>
+      entry.isDirectory() ? busy(join(dir, entry.name)) : entry.name.endsWith('.lock')
+    )
+  // A just-spawned update may not have taken its lock yet.
+  spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 1000)'])
+  while (busy(userData) && performance.now() - started < timeoutMs) {
+    spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 500)'])
+  }
+  return performance.now() - started
+}
+
 function addWorktree(name: string): string {
   const path = join(base, name)
   git(repo, ['worktree', 'add', '--quiet', '--detach', path, 'HEAD'])
@@ -146,6 +161,7 @@ try {
   row(
     `\`find\` right after editing ${String(edited.length)} files`,
     repeat(runs, () => {
+      settle()
       for (const path of edited) {
         appendFileSync(
           join(first, ...path.split('/')),
@@ -157,9 +173,16 @@ try {
     repeat(runs, () => grepFind(first))
   )
 
+  settle()
   const fresh = addWorktree('fresh')
   row('first `find` in a new worktree of the indexed repo', sonarFind(fresh), grepFind(fresh))
   row('second `find` in that worktree', sonarFind(fresh), null)
+  const built = settle()
+  row(
+    `\`find\` there once the background update finished (${(built / 1000).toFixed(0)} s later)`,
+    sonarFind(fresh),
+    null
+  )
 
   const megabytes = (indexBytes() / 1024 / 1024).toFixed(0)
   process.stdout.write(
@@ -175,6 +198,7 @@ try {
     ].join('\n')
   )
 } finally {
+  settle()
   for (const name of ['first', 'fresh']) {
     spawnSync('git', ['worktree', 'remove', '--force', join(base, name)], {
       cwd: repo,

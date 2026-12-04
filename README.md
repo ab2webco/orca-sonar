@@ -100,12 +100,28 @@ _Sonar: Refresh_ itself on Orca builds that let a panel run its plugin's
 commands; on older ones it is queued until the next activity. The switches take
 effect on the very next `orca sonar` command.
 
-### When several searches run at once
+### How a search stays fast and current
 
-Only one Sonar process updates an index at a time. A `find` or `symbol` that
-arrives while another process is updating answers from the index as it is and
-says its results may miss the latest changes; `orca sonar index` waits its
-turn. Indexes built by 0.2.1 are upgraded in place, without a rebuild.
+A `find` or `symbol` never updates the index and never waits for an update.
+It compares the files with the index (modification time and size, the same
+test an update uses), leaves out what the index holds for files changed or
+deleted since, and reads up to 200 changed files (16 MB) itself. So an edit
+you just made is found, and a deleted file is never returned. When there is
+more to read than that, or the comparison runs past 1.5 s on a slow disk, the
+answer says how many files it could not check and may miss matches in. In
+`--json` output the `freshness` field says the same: `current`, `unchecked`
+and, when it applies, a `reason`.
+
+When the index is behind, the search starts `orca-sonar index --background`
+and does not wait for it. With no index at all yet, the search reads the files
+itself for up to 2 s and says so. The background update stops at once while
+another process is updating the index, and does nothing while _Agents can use
+Sonar_ is off. It is not the warm-up, so the _Build the index in the
+background_ switch does not stop it.
+
+Only one Sonar process updates an index at a time, and searches only read it,
+so searches and an update can run at once. `orca sonar index` waits its turn.
+Indexes built by 0.2.1 are upgraded in place, without a rebuild.
 
 ## How the saving is estimated
 

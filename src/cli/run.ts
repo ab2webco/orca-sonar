@@ -10,7 +10,7 @@ import { translate, type MessageKey, type MessageValues } from '../core/messages
 import { refreshIndex, type RefreshSummary } from '../core/refresh-index.ts'
 import { tryRefreshLock, waitForRefreshLock } from '../core/refresh-lock.ts'
 import { grepOutputBytes, readBytes } from '../core/savings.ts'
-import { findLines, findSymbols } from '../core/search.ts'
+import { lookUpLines, lookUpSymbols, type Freshness } from '../core/fresh-lookup.ts'
 import { recordQuery, summarizeUsage } from '../core/usage.ts'
 import { resolveWorkspace, type Workspace } from '../core/workspace.ts'
 import { parseInvocation, UsageError, type Invocation } from './arguments.ts'
@@ -34,6 +34,8 @@ export interface CliContext {
   readonly stdin?: () => Promise<string>
   /** Epoch milliseconds; defaults to the system clock. */
   readonly now?: () => number
+  /** Starts `index --background` for a workspace without waiting for it; lookups call it when the index is behind. */
+  readonly startBackgroundIndex?: (root: string) => void
   readonly stdout: (text: string) => void
   readonly stderr: (text: string) => void
 }
@@ -307,19 +309,23 @@ async function execute(invocation: Invocation, execution: Execution): Promise<nu
   const query = invocation.positionals.join(' ')
   const limit = invocation.limit ?? DEFAULT_LIMIT
   const startedAt = now()
-  // While another process updates the index, answer from it as it is rather than queue.
-  const lock = tryRefreshLock(indexPath)
-  if (lock) {
-    try {
-      await refreshIndex(index, workspace)
-    } finally {
-      lock.release()
-    }
-  } else {
-    context.stderr(`${say('refreshBusy')}\n`)
-  }
-  // Time the agent waited for its answer: the incremental refresh plus the lookup.
+  // Time the agent waited for its answer.
   let answeredAt = startedAt
+  const settle = (freshness: Freshness, stale: boolean): void => {
+    if (freshness.reason === 'no-index') {
+      context.stderr(`${say('noIndexYet')}\n`)
+    }
+    if (freshness.unchecked > 0) {
+      context.stderr(`${say('mayMissChanges', { unchecked: freshness.unchecked })}\n`)
+    }
+    if (stale) {
+      try {
+        context.startBackgroundIndex?.(workspace.root)
+      } catch {
+        // The answer stands; the next lookup asks for the update again.
+      }
+    }
+  }
   const record = (
     command: 'find' | 'symbol',
     paths: readonly string[],
@@ -343,7 +349,7 @@ async function execute(invocation: Invocation, execution: Execution): Promise<nu
   }
 
   if (invocation.command === 'find') {
-    const results = findLines(index, query, limit)
+    const { results, freshness, stale } = await lookUpLines(index, workspace, query, limit)
     answeredAt = now()
     const text =
       results.length === 0
@@ -351,7 +357,8 @@ async function execute(invocation: Invocation, execution: Execution): Promise<nu
         : results
             .map((match) => `${match.path}:${String(match.line)}  ${match.text.trim()}`)
             .join('\n')
-    const printed = emit({ command: 'find', query, results }, text)
+    const printed = emit({ command: 'find', query, results, freshness }, text)
+    settle(freshness, stale)
     record(
       'find',
       results.map((match) => match.path),
@@ -360,7 +367,7 @@ async function execute(invocation: Invocation, execution: Execution): Promise<nu
     return EXIT_OK
   }
 
-  const results = findSymbols(index, query, limit)
+  const { results, freshness, stale } = await lookUpSymbols(index, workspace, query, limit)
   answeredAt = now()
   const text =
     results.length === 0
@@ -368,7 +375,8 @@ async function execute(invocation: Invocation, execution: Execution): Promise<nu
       : results
           .map((match) => `${match.path}:${String(match.line)}  ${match.kind} ${match.name}`)
           .join('\n')
-  const printed = emit({ command: 'symbol', query, results }, text)
+  const printed = emit({ command: 'symbol', query, results, freshness }, text)
+  settle(freshness, stale)
   record(
     'symbol',
     results.map((match) => match.path),
