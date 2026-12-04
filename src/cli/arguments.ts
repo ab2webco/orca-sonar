@@ -41,6 +41,8 @@ export interface Invocation {
   readonly warmup: boolean
   /** For status, one workspace root per line from standard input; for prune, the live index paths. */
   readonly stdin: boolean
+  /** `index` was started by a lookup: it never waits for the index and stops once agents are off. */
+  readonly background: boolean
 }
 
 const OPTIONS = {
@@ -49,6 +51,7 @@ const OPTIONS = {
   limit: { type: 'string' },
   warmup: { type: 'boolean', default: false },
   stdin: { type: 'boolean', default: false },
+  background: { type: 'boolean', default: false },
   help: { type: 'boolean', short: 'h', default: false }
 } as const
 
@@ -94,7 +97,8 @@ export function parseInvocation(argv: readonly string[]): Invocation {
       root: undefined,
       limit: undefined,
       warmup: false,
-      stdin: false
+      stdin: false,
+      background: false
     }
   }
   if (!isCommand(first)) {
@@ -117,6 +121,7 @@ export function parseInvocation(argv: readonly string[]): Invocation {
     root: values.root,
     limit: values.limit === undefined ? undefined : Number(values.limit),
     warmup: values.warmup,
-    stdin: values.stdin
+    stdin: values.stdin,
+    background: values.background
   }
 }

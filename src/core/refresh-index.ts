@@ -23,7 +23,7 @@ export const MAX_FILE_BYTES = 1024 * 1024
 export const REFRESH_BATCH_FILES = 500
 
 /** Bytes checked for a NUL, the usual sign of binary content. */
-const BINARY_PROBE_BYTES = 8000
+export const BINARY_PROBE_BYTES = 8000
 
 /** The `meta` key holding when the index was last brought up to date, as an ISO time. */
 export const INDEXED_AT_KEY = 'indexed_at'

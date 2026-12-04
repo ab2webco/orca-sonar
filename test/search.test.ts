@@ -72,3 +72,22 @@ test('symbol does not return a longer name that only contains the query', () => 
     { path: 'tools/parse.py', line: 1, name: 'parse_file', kind: 'function' }
   ])
 })
+
+test('excluded files are left out of find before the limit, so the limit still fills from the rest', () => {
+  const all = findLines(index, 'chargeCustomer', 10)
+  const kept = findLines(index, 'charge', 1, ['src/billing.ts'])
+
+  assert.equal(all.length, 2)
+  assert.deepEqual(findLines(index, 'chargeCustomer', 10, ['src/billing.ts']), [])
+  assert.deepEqual(kept, [
+    { path: 'src/receipts.ts', line: 2, text: 'const note = "charge later"' }
+  ])
+})
+
+test('excluded files are left out of symbol', () => {
+  assert.equal(findSymbols(index, 'chargeCustomer', 10).length, 1)
+  assert.deepEqual(findSymbols(index, 'chargeCustomer', 10, ['src/billing.ts']), [])
+  assert.deepEqual(findSymbols(index, 'parse_file', 10, ['src/billing.ts']), [
+    { path: 'tools/parse.py', line: 1, name: 'parse_file', kind: 'function' }
+  ])
+})

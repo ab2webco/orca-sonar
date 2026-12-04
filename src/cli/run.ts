@@ -118,6 +118,10 @@ export async function runCli(argv: readonly string[], context: CliContext): Prom
     return EXIT_OK
   }
 
+  if (invocation.command === 'index' && invocation.background && !preferences.agents) {
+    return skipBackground(invocation, context, say, 'agents-off')
+  }
+
   if (invocation.command === 'status' && invocation.stdin) {
     const roots = nonEmptyLines(await readStdin(context))
     const workspaces = await Promise.all(roots.map((root) => statusOf(root, userDataDir)))
@@ -172,6 +176,20 @@ export async function runCli(argv: readonly string[], context: CliContext): Prom
     context.stderr(`${say(key, { message })}\n`)
     return EXIT_FAILURE
   }
+}
+
+function skipBackground(
+  invocation: Invocation,
+  context: CliContext,
+  say: (key: MessageKey, values?: MessageValues) => string,
+  reason: 'agents-off' | 'busy'
+): number {
+  context.stdout(
+    invocation.json
+      ? `${JSON.stringify({ command: 'index', skipped: reason }, null, 2)}\n`
+      : `${say('backgroundSkipped', { reason })}\n`
+  )
+  return EXIT_OK
 }
 
 function readStdin(context: CliContext): Promise<string> {
@@ -259,10 +277,16 @@ async function execute(invocation: Invocation, execution: Execution): Promise<nu
   }
 
   if (invocation.command === 'index') {
-    const lock = await waitForRefreshLock(indexPath, {
-      timeoutMs: INDEX_LOCK_WAIT_MS,
-      pollMs: INDEX_LOCK_POLL_MS
-    })
+    // A background update never queues: the process holding the index brings it up to date.
+    const lock = invocation.background
+      ? tryRefreshLock(indexPath)
+      : await waitForRefreshLock(indexPath, {
+          timeoutMs: INDEX_LOCK_WAIT_MS,
+          pollMs: INDEX_LOCK_POLL_MS
+        })
+    if (lock === null) {
+      return skipBackground(invocation, context, say, 'busy')
+    }
     let summary: RefreshSummary
     try {
       summary = await refreshIndex(index, workspace)

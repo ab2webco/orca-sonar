@@ -34,7 +34,16 @@ function asText(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
-export function findLines(index: IndexStore, query: string, limit: number): LineMatch[] {
+/**
+ * Lines holding every word. `exclude` names files whose indexed lines are no
+ * longer current; they are left out before the limit is applied.
+ */
+export function findLines(
+  index: IndexStore,
+  query: string,
+  limit: number,
+  exclude: readonly string[] = []
+): LineMatch[] {
   const expression = matchExpression(query)
   if (expression === null) {
     return []
@@ -44,16 +53,24 @@ export function findLines(index: IndexStore, query: string, limit: number): Line
       `SELECT files.path AS path, m.rowid % ${SPAN} AS line, m.text AS text
          FROM (SELECT rowid, text, bm25(lines_fts) AS score FROM lines_fts
                 WHERE lines_fts MATCH ?
+                  AND rowid / ${SPAN} NOT IN
+                      (SELECT id FROM files WHERE path IN (SELECT value FROM json_each(?)))
                 ORDER BY score
                 LIMIT ?) AS m
          JOIN files ON files.id = m.rowid / ${SPAN}
         ORDER BY m.score, m.rowid`,
-      [expression, limit]
+      [expression, JSON.stringify(exclude), limit]
     )
     .map((row) => ({ path: asText(row.path), line: Number(row.line), text: asText(row.text) }))
 }
 
-export function findSymbols(index: IndexStore, name: string, limit: number): SymbolMatch[] {
+/** Declarations named `name`, leaving out the files named in `exclude`. */
+export function findSymbols(
+  index: IndexStore,
+  name: string,
+  limit: number,
+  exclude: readonly string[] = []
+): SymbolMatch[] {
   const expression = matchExpression(name)
   if (expression === null) {
     return []
@@ -65,9 +82,10 @@ export function findSymbols(index: IndexStore, name: string, limit: number): Sym
          JOIN symbols ON symbols.id = symbols_fts.rowid
          JOIN files ON files.id = symbols.file_id
         WHERE symbols_fts MATCH ? AND symbols.name = ? COLLATE NOCASE
+          AND files.path NOT IN (SELECT value FROM json_each(?))
         ORDER BY files.path, symbols.line
         LIMIT ?`,
-      [expression, name.trim(), limit]
+      [expression, name.trim(), JSON.stringify(exclude), limit]
     )
     .map((row) => ({
       path: asText(row.path),

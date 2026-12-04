@@ -21,6 +21,8 @@ const EN = {
     '  --limit <n>        Maximum results (default: 20)',
     '  --json             Print machine-readable output',
     '  --warmup           For index: skip when the owner switched the warm-up off',
+    '  --background       For index: skip when another process is updating the index',
+    '                     or agents are switched off',
     '  --stdin            For status: read one workspace root per line from stdin;',
     '                     for prune: read the index paths of live workspaces',
     '  -h, --help         Show this help'
@@ -53,6 +55,7 @@ const EN = {
   warmupSkipped: 'Warm-up skipped: it is switched off in Sonar settings.',
   refreshBusy:
     'Another Sonar process is updating this index, so these results may miss the latest changes.',
+  backgroundSkipped: 'Background update skipped ({reason}).',
   fts5Missing: 'This Node.js build has no SQLite FTS5 support. Use Node.js 24 or newer.',
   failed: 'Sonar failed: {message}'
 } as const
@@ -79,6 +82,8 @@ const ES: Record<MessageKey, string> = {
     '  --limit <n>        Máximo de resultados (por defecto: 20)',
     '  --json             Muestra salida legible por máquinas',
     '  --warmup           Para index: no hace nada si el precalentamiento está desactivado',
+    '  --background       Para index: no hace nada si otro proceso actualiza el índice',
+    '                     o los agentes están desactivados',
     '  --stdin            Para status: lee una raíz por línea desde la entrada estándar;',
     '                     para prune: lee las rutas de los índices vigentes',
     '  -h, --help         Muestra esta ayuda'
@@ -112,6 +117,7 @@ const ES: Record<MessageKey, string> = {
   warmupSkipped: 'Precalentamiento omitido: está desactivado en los ajustes de Sonar.',
   refreshBusy:
     'Otro proceso de Sonar está actualizando este índice, así que estos resultados pueden no incluir los cambios más recientes.',
+  backgroundSkipped: 'Actualización en segundo plano omitida ({reason}).',
   fts5Missing: 'Esta versión de Node.js no incluye SQLite FTS5. Usa Node.js 24 o más reciente.',
   failed: 'Sonar falló: {message}'
 }
