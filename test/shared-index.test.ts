@@ -434,3 +434,39 @@ test('usage counts every worktree the store holds', async () => {
 
   assert.equal(usage.workspacesIndexed, 3)
 })
+
+test('a worktree whose first build was stopped and whose folder is gone is pruned from the store', async () => {
+  const r = repository()
+  await indexJson(r, r.repo)
+  const gone = r.addWorktree('stopped')
+  writeFileSync(join(gone, 'src/only-here.ts'), 'export function onlyHere() {}\n')
+  const { index } = await storeOf(r, gone)
+  // Killed right after its first batch committed: paths written, no "indexed at".
+  let depth = 0
+  const killed: IndexStore = {
+    ...index,
+    transaction: (work) => {
+      depth++
+      try {
+        index.transaction(work)
+      } finally {
+        depth--
+      }
+      if (depth === 0) {
+        throw new Error('killed')
+      }
+    }
+  }
+  await assert.rejects(refreshIndex(killed, await resolveWorkspace(gone)), /killed/)
+  assert.equal(count(index, 'SELECT COUNT(*) AS n FROM paths'), 7)
+  git(r.repo, ['worktree', 'remove', '--force', gone])
+
+  assert.equal((await r.run(r.repo, ['prune', '--json'])).code, 0)
+
+  assert.equal(count(index, 'SELECT COUNT(*) AS n FROM paths'), 3)
+  assert.equal(count(index, 'SELECT COUNT(*) AS n FROM blobs'), 3)
+  assert.equal(
+    count(index, "SELECT COUNT(*) AS n FROM lines_fts WHERE lines_fts MATCH 'onlyHere'"),
+    0
+  )
+})
