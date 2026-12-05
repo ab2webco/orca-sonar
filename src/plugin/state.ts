@@ -25,7 +25,10 @@ export interface IndexSummary {
   readonly files: number
   readonly symbols: number
   readonly lastIndexedAt: string | null
+  /** This worktree's share of a shared store, or the whole file of an older index. */
   readonly sizeBytes: number
+  /** The repository's shared store, which its worktrees' rows show once. */
+  readonly storeBytes?: number
 }
 
 export interface WorkspaceEntry {
@@ -83,7 +86,8 @@ export function parseIndexSummary(value: unknown): IndexSummary | null {
     !isCount(value.files) ||
     !isCount(value.symbols) ||
     !(value.lastIndexedAt === null || isString(value.lastIndexedAt)) ||
-    !isCount(value.sizeBytes)
+    !isCount(value.sizeBytes) ||
+    !(value.storeBytes === undefined || isCount(value.storeBytes))
   ) {
     return null
   }
@@ -93,7 +97,8 @@ export function parseIndexSummary(value: unknown): IndexSummary | null {
     files: value.files,
     symbols: value.symbols,
     lastIndexedAt: value.lastIndexedAt,
-    sizeBytes: value.sizeBytes
+    sizeBytes: value.sizeBytes,
+    ...(value.storeBytes === undefined ? {} : { storeBytes: value.storeBytes })
   }
 }
 

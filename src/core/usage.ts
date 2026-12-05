@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { pluginDataDir } from './index-location.ts'
+import { STORE_FILE, storeRoots } from './prune-indexes.ts'
 import { estimateSaving } from './savings.ts'
 
 /** Older records are dropped on the next write. */
@@ -126,7 +127,15 @@ function countIndexes(userDataDir: string): number {
   let count = 0
   for (const repo of readdirSync(root, { withFileTypes: true })) {
     if (repo.isDirectory()) {
-      count += readdirSync(join(root, repo.name)).filter((name) => name.endsWith('.sqlite')).length
+      for (const name of readdirSync(join(root, repo.name))) {
+        // A repository's store holds several worktrees; an older index file holds one.
+        count +=
+          name === STORE_FILE
+            ? (storeRoots(join(root, repo.name, name))?.length ?? 0)
+            : name.endsWith('.sqlite')
+              ? 1
+              : 0
+      }
     }
   }
   return count

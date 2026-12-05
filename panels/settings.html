@@ -290,6 +290,7 @@
       noMatch: 'No workspace matches “{filter}”.',
       none: 'Orca lists no local workspaces.',
       facts: '{files} files · {symbols} symbols · {size} · indexed {when}',
+      store: 'Index shared by this repository’s worktrees: {size}',
       noIndex: 'No index yet',
       unknown: 'unknown',
       rowError: 'Could not read: {error}',
@@ -329,6 +330,7 @@
       noMatch: 'Ningún espacio de trabajo coincide con “{filter}”.',
       none: 'Orca no lista espacios de trabajo locales.',
       facts: '{files} archivos · {symbols} símbolos · {size} · indexado {when}',
+      store: 'Índice compartido por los worktrees de este repositorio: {size}',
       noIndex: 'Aún sin índice',
       unknown: 'desconocido',
       rowError: 'No se pudo leer: {error}',
@@ -477,7 +479,7 @@
     })
   }
 
-  function rowFor(entry) {
+  function rowFor(entry, storesShown) {
     var item = element('li')
     var name = element('div', 'name', entry.displayName)
     if (entry.branch) name.appendChild(element('span', 'branch', ' · ' + entry.branch))
@@ -525,6 +527,12 @@
       )
     } else if (!(view.state && view.state.problem)) facts = element('div', 'facts none', T.noIndex)
     if (facts) item.appendChild(facts)
+    // A repository's shared store is shown once, on its first worktree; each row shows its share.
+    var store = indexed && entry.index.storeBytes
+    if (store && !storesShown[entry.index.indexPath]) {
+      storesShown[entry.index.indexPath] = true
+      item.appendChild(element('div', 'facts', fill(T.store, { size: bytes(store) })))
+    }
     item.appendChild(element('div', 'path', entry.root))
     return item
   }
@@ -576,8 +584,9 @@
     })
     var list = $('list')
     list.textContent = ''
+    var storesShown = {}
     shown.forEach(function (entry) {
-      list.appendChild(rowFor(entry))
+      list.appendChild(rowFor(entry, storesShown))
     })
     var empty = ''
     if (state && !state.problem && workspaces.length === 0) empty = T.none

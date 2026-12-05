@@ -10,8 +10,10 @@ export interface IndexStatus {
   readonly symbols: number
   /** ISO time of the last refresh, or null for a missing index or one older than the `meta` table. */
   readonly lastIndexedAt: string | null
-  /** The SQLite file plus its WAL and shared-memory files. */
+  /** The SQLite file plus its WAL and shared-memory files; in a shared store, this worktree's share. */
   readonly sizeBytes: number
+  /** In a shared store, the whole store, which the repository's worktrees share. */
+  readonly storeBytes?: number
 }
 
 const COMPANION_SUFFIXES = ['', '-wal', '-shm'] as const
@@ -82,22 +84,31 @@ export function readWorkspaceStatus(paths: IndexPaths): IndexStatus {
     db.exec('PRAGMA busy_timeout = 2000')
     const [row] = db
       .prepare(
-        `SELECT (SELECT COUNT(*) FROM paths WHERE root_key = ?1) AS files,
+        // Each content's bytes are split evenly between the worktrees holding it.
+        `WITH shared AS (SELECT blob_id, COUNT(DISTINCT root_key) AS roots, MAX(size) AS size
+                          FROM paths GROUP BY blob_id)
+         SELECT (SELECT COUNT(*) FROM paths WHERE root_key = ?1) AS files,
                 (SELECT COUNT(*) FROM paths JOIN symbols ON symbols.file_id = paths.blob_id
                   WHERE root_key = ?1) AS symbols,
-                (SELECT value FROM root_meta WHERE root_key = ?1 AND key = ?2) AS indexed_at`
+                (SELECT value FROM root_meta WHERE root_key = ?1 AND key = ?2) AS indexed_at,
+                (SELECT SUM(size * 1.0 / roots) FROM shared
+                  WHERE blob_id IN (SELECT blob_id FROM paths WHERE root_key = ?1)) AS mine,
+                (SELECT SUM(size) FROM shared) AS total`
       )
       .all(paths.rootKey, INDEXED_AT_KEY)
+    const storeBytes = COMPANION_SUFFIXES.reduce(
+      (total, suffix) => total + fileSize(paths.store + suffix),
+      0
+    )
+    const total = Number(row?.total ?? 0)
     return {
       exists: true,
       indexPath: paths.store,
       files: Number(row?.files ?? 0),
       symbols: Number(row?.symbols ?? 0),
       lastIndexedAt: typeof row?.indexed_at === 'string' ? row.indexed_at : null,
-      sizeBytes: COMPANION_SUFFIXES.reduce(
-        (total, suffix) => total + fileSize(paths.store + suffix),
-        0
-      )
+      sizeBytes: total > 0 ? Math.round((storeBytes * Number(row?.mine ?? 0)) / total) : storeBytes,
+      storeBytes
     }
   } finally {
     db.close()

@@ -1,7 +1,9 @@
 import { existsSync, readdirSync, rmSync, rmdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { dropUnusedBlob } from './index-files.ts'
 import { pluginDataDir } from './index-location.ts'
+import { openIndex } from './index-store.ts'
 import { ROOT_KEY } from './refresh-index.ts'
 import { tryRefreshLock } from './refresh-lock.ts'
 
@@ -24,7 +26,7 @@ export interface PruneOptions {
 /** Index file names are hashes: `index/<repoId>/<rootKey>.sqlite`. */
 const HASH = /^[0-9a-f]{16}$/
 const INDEX_FILE = /^[0-9a-f]{16}\.sqlite$/
-const STORE_FILE = 'store.sqlite'
+export const STORE_FILE = 'store.sqlite'
 const COMPANION_SUFFIXES = ['', '-wal', '-shm'] as const
 
 /** The recorded root; null when none was recorded; undefined when the file cannot be read. */
@@ -80,20 +82,70 @@ function remove(indexPath: string): number | null {
   }
 }
 
-/** The workspace roots a repository's store recorded; undefined when the file cannot be read. */
-function storeRoots(storePath: string): string[] | undefined {
+interface StoreRoot {
+  readonly rootKey: string
+  readonly root: string
+}
+
+/** The worktrees a repository's store recorded; undefined when the file cannot be read. */
+export function storeRoots(storePath: string): StoreRoot[] | undefined {
   let db: DatabaseSync | undefined
   try {
     db = new DatabaseSync(storePath, { readOnly: true })
     db.exec('PRAGMA busy_timeout = 2000')
     return db
-      .prepare('SELECT value FROM root_meta WHERE key = ?')
+      .prepare('SELECT root_key, value FROM root_meta WHERE key = ?')
       .all(ROOT_KEY)
-      .map((row) => String(row.value))
+      .map((row) => ({ rootKey: String(row.root_key), root: String(row.value) }))
   } catch {
     return undefined
   } finally {
     db?.close()
+  }
+}
+
+function storeBytes(storePath: string): number {
+  return COMPANION_SUFFIXES.reduce(
+    (total, suffix) => total + (statSync(storePath + suffix, { throwIfNoEntry: false })?.size ?? 0),
+    0
+  )
+}
+
+/**
+ * Takes gone worktrees out of a store other worktrees still use, with the content no live one
+ * holds, and gives the freed pages back; returns the bytes freed, or null when the store is busy.
+ */
+function dropRoots(storePath: string, gone: readonly StoreRoot[]): number | null {
+  const lock = tryRefreshLock(storePath)
+  if (!lock) {
+    return null
+  }
+  const before = storeBytes(storePath)
+  try {
+    const index = openIndex(storePath)
+    try {
+      index.transaction(() => {
+        for (const { rootKey } of gone) {
+          const blobs = index.all('SELECT DISTINCT blob_id FROM paths WHERE root_key = ?', [
+            rootKey
+          ])
+          for (const table of ['paths', 'skipped', 'root_meta']) {
+            index.run(`DELETE FROM ${table} WHERE root_key = ?`, [rootKey])
+          }
+          for (const row of blobs) {
+            dropUnusedBlob(index, Number(row.blob_id))
+          }
+        }
+      })
+      index.exec('PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE)')
+    } finally {
+      index.close()
+    }
+    return Math.max(0, before - storeBytes(storePath))
+  } catch {
+    return null
+  } finally {
+    lock.release()
   }
 }
 
@@ -120,19 +172,17 @@ export function pruneIndexes(userDataDir: string, options: PruneOptions = {}): P
     for (const file of readdirSync(repoDir, { withFileTypes: true })) {
       const indexPath = join(repoDir, file.name)
       if (file.isFile() && file.name === STORE_FILE) {
-        // A store goes once every worktree it holds is gone.
-        const roots = storeRoots(indexPath)
+        // A store goes once every worktree it holds is gone; until then only the gone ones leave it.
+        const roots = storeRoots(indexPath) ?? []
+        const gone = roots.filter(({ root }) => !existsSync(root))
+        if (gone.length === 0) {
+          continue
+        }
         const sizeBytes =
-          roots !== undefined && roots.length > 0 && !roots.some((root) => existsSync(root))
-            ? remove(indexPath)
-            : null
+          gone.length === roots.length ? remove(indexPath) : dropRoots(indexPath, gone)
         if (sizeBytes !== null) {
           pruned.push(
-            ...(roots ?? []).map((root, n) => ({
-              indexPath,
-              root,
-              sizeBytes: n === 0 ? sizeBytes : 0
-            }))
+            ...gone.map(({ root }, n) => ({ indexPath, root, sizeBytes: n === 0 ? sizeBytes : 0 }))
           )
         }
         continue
