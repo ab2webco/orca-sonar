@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { INDEXED_AT_KEY } from './refresh-index.ts'
+import { storeHasRoot, type IndexPaths } from './workspace-index.ts'
 
 export interface IndexStatus {
   readonly exists: boolean
@@ -60,6 +61,41 @@ export function readIndexStatus(indexPath: string): IndexStatus {
       lastIndexedAt: indexedAt(db),
       sizeBytes: COMPANION_SUFFIXES.reduce(
         (total, suffix) => total + fileSize(indexPath + suffix),
+        0
+      )
+    }
+  } finally {
+    db.close()
+  }
+}
+
+/**
+ * One worktree's status: from the store once it has the worktree, counting only its own paths,
+ * else from its old index file. The size is the whole store's, which every worktree shares.
+ */
+export function readWorkspaceStatus(paths: IndexPaths): IndexStatus {
+  if (!storeHasRoot(paths)) {
+    return readIndexStatus(paths.legacy)
+  }
+  const db = new DatabaseSync(paths.store, { readOnly: true })
+  try {
+    db.exec('PRAGMA busy_timeout = 2000')
+    const [row] = db
+      .prepare(
+        `SELECT (SELECT COUNT(*) FROM paths WHERE root_key = ?1) AS files,
+                (SELECT COUNT(*) FROM paths JOIN symbols ON symbols.file_id = paths.blob_id
+                  WHERE root_key = ?1) AS symbols,
+                (SELECT value FROM root_meta WHERE root_key = ?1 AND key = ?2) AS indexed_at`
+      )
+      .all(paths.rootKey, INDEXED_AT_KEY)
+    return {
+      exists: true,
+      indexPath: paths.store,
+      files: Number(row?.files ?? 0),
+      symbols: Number(row?.symbols ?? 0),
+      lastIndexedAt: typeof row?.indexed_at === 'string' ? row.indexed_at : null,
+      sizeBytes: COMPANION_SUFFIXES.reduce(
+        (total, suffix) => total + fileSize(paths.store + suffix),
         0
       )
     }

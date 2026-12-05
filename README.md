@@ -119,9 +119,9 @@ another process is updating the index, and does nothing while _Agents can use
 Sonar_ is off. It is not the warm-up, so the _Build the index in the
 background_ switch does not stop it.
 
-Only one Sonar process updates an index at a time, and searches only read it,
-so searches and an update can run at once. `orca sonar index` waits its turn.
-Indexes built by 0.2.1 are upgraded in place, without a rebuild.
+Only one Sonar process updates a repository's index at a time, and searches
+only read it, so searches and an update can run at once. `orca sonar index`
+waits its turn.
 
 ## How the saving is estimated
 
@@ -167,34 +167,34 @@ setting.
 
 Every file git tracks or would track (ignored files such as `node_modules` are
 skipped), except binary files and files larger than 1 MB. Symbols are
-extracted from TypeScript, JavaScript and Python declarations. Each worktree
-of a repository has its own index, so uncommitted changes in one never show up
-in another.
+extracted from TypeScript, JavaScript and Python declarations.
 
-A new worktree's first build starts from a copy of the most recently updated
-finished index of another worktree of the same repository. The index records
-each file's content hash (git's blob id), so the build keeps every file whose
-content matches and reads only the ones that differ. Git supplies the hashes of
-unmodified tracked files without reading them; Sonar hashes the rest itself, in
-plain folders too. The same check means a file whose modification time changed
-but whose content did not, after a checkout for example, is not indexed again. A
-search never creates an index, so until that build finishes it reads the files
-directly, as described above.
+The worktrees of a repository share one index. It keeps each distinct file
+content once, under its content hash (git's blob id), and each worktree keeps
+only which of its paths holds which content, so uncommitted changes in one
+worktree never show up in another, and a second worktree adds little more than
+the files that differ. A new worktree's first build reads only the files whose
+content the index does not hold yet: git supplies the hashes of unmodified
+tracked files without reading them, and Sonar hashes the rest itself, in plain
+folders too. A file whose modification time changed but whose content did not,
+after a checkout for example, is not indexed again. A search never creates an
+index, so a worktree is searched directly until its first build finishes.
 
-An index keeps each searchable line's text once, so it takes roughly 1.7 times
+The index keeps each searchable line's text once, so it takes roughly 1.7 times
 the size of the code it covers (about 210 MB for a 17,000-file, 127 MB
 repository). When an update changes the index format, the old index is deleted
-on first use and rebuilt.
+on first use and rebuilt. A worktree's own index file, from before the shared index, is still
+searched until its first build in the shared index finishes, and then deleted.
 
-Each index is a SQLite file at
-`<Orca data folder>/plugins-data/ab2web.orca-sonar/index/<repo>/<worktree>.sqlite`,
-where both names are hashes (the data folder is `~/Library/Application Support/orca`
-on macOS, `%APPDATA%\orca` on Windows and `~/.config/orca` on Linux). An index
-records the folder it belongs to, and it does not outlive that folder: each
-time the panels refresh (see _Why the panels wait for activity_), Sonar
-deletes the index of any workspace whose folder no longer exists, such as a
-removed worktree. An index built before 0.2.3 records no folder, so it is
-deleted only when it belongs to none of the worktrees Orca lists.
+Each repository's index is a SQLite file at
+`<Orca data folder>/plugins-data/ab2web.orca-sonar/index/<repo>/store.sqlite`,
+where `<repo>` is a hash (the data folder is `~/Library/Application Support/orca`
+on macOS, `%APPDATA%\orca` on Windows and `~/.config/orca` on Linux). It
+records the folders it belongs to, and it does not outlive them: each time the
+panels refresh (see _Why the panels wait for activity_), Sonar deletes the
+index of any repository whose folders no longer exist. An index file built
+before 0.2.3 records no folder, so it is deleted only when it belongs to none
+of the worktrees Orca lists.
 
 ## Development
 

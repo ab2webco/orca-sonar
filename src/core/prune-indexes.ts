@@ -24,6 +24,7 @@ export interface PruneOptions {
 /** Index file names are hashes: `index/<repoId>/<rootKey>.sqlite`. */
 const HASH = /^[0-9a-f]{16}$/
 const INDEX_FILE = /^[0-9a-f]{16}\.sqlite$/
+const STORE_FILE = 'store.sqlite'
 const COMPANION_SUFFIXES = ['', '-wal', '-shm'] as const
 
 /** The recorded root; null when none was recorded; undefined when the file cannot be read. */
@@ -79,6 +80,23 @@ function remove(indexPath: string): number | null {
   }
 }
 
+/** The workspace roots a repository's store recorded; undefined when the file cannot be read. */
+function storeRoots(storePath: string): string[] | undefined {
+  let db: DatabaseSync | undefined
+  try {
+    db = new DatabaseSync(storePath, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    return db
+      .prepare('SELECT value FROM root_meta WHERE key = ?')
+      .all(ROOT_KEY)
+      .map((row) => String(row.value))
+  } catch {
+    return undefined
+  } finally {
+    db?.close()
+  }
+}
+
 /**
  * Deletes the index of every workspace whose folder no longer exists, so an
  * index never outlives its workspace. Only files named the way Sonar names its
@@ -100,10 +118,28 @@ export function pruneIndexes(userDataDir: string, options: PruneOptions = {}): P
     }
     const repoDir = join(indexDir, repo.name)
     for (const file of readdirSync(repoDir, { withFileTypes: true })) {
+      const indexPath = join(repoDir, file.name)
+      if (file.isFile() && file.name === STORE_FILE) {
+        // A store goes once every worktree it holds is gone.
+        const roots = storeRoots(indexPath)
+        const sizeBytes =
+          roots !== undefined && roots.length > 0 && !roots.some((root) => existsSync(root))
+            ? remove(indexPath)
+            : null
+        if (sizeBytes !== null) {
+          pruned.push(
+            ...(roots ?? []).map((root, n) => ({
+              indexPath,
+              root,
+              sizeBytes: n === 0 ? sizeBytes : 0
+            }))
+          )
+        }
+        continue
+      }
       if (!file.isFile() || !INDEX_FILE.test(file.name)) {
         continue
       }
-      const indexPath = join(repoDir, file.name)
       const root = recordedRoot(indexPath)
       if (root === undefined || !isOrphan(indexPath, root, keep)) {
         continue

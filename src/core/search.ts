@@ -15,7 +15,7 @@ export interface SymbolMatch {
   readonly kind: string
 }
 
-/** Inlined: a bound number is a REAL, and REAL division never yields a file id. */
+/** Inlined: a bound number is a REAL, and REAL division never yields a blob id. */
 const SPAN = String(LINE_SPAN)
 
 const WORD = /[\p{L}\p{N}_$]+/gu
@@ -50,15 +50,14 @@ export function findLines(
   }
   return index
     .all(
-      `SELECT files.path AS path, m.rowid % ${SPAN} AS line, m.text AS text
-         FROM (SELECT rowid, text, bm25(lines_fts) AS score FROM lines_fts
-                WHERE lines_fts MATCH ?
-                  AND rowid / ${SPAN} NOT IN
-                      (SELECT id FROM files WHERE path IN (SELECT value FROM json_each(?)))
-                ORDER BY score
-                LIMIT ?) AS m
-         JOIN files ON files.id = m.rowid / ${SPAN}
-        ORDER BY m.score, m.rowid`,
+      // The worktree's paths are joined before the limit: the store holds every worktree's lines.
+      `SELECT files.path AS path, lines_fts.rowid % ${SPAN} AS line, lines_fts.text AS text
+         FROM lines_fts
+         JOIN files ON files.id = lines_fts.rowid / ${SPAN}
+        WHERE lines_fts MATCH ?
+          AND files.path NOT IN (SELECT value FROM json_each(?))
+        ORDER BY bm25(lines_fts), lines_fts.rowid, files.path
+        LIMIT ?`,
       [expression, JSON.stringify(exclude), limit]
     )
     .map((row) => ({ path: asText(row.path), line: Number(row.line), text: asText(row.text) }))
