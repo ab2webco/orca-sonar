@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { RunResult, Runner } from '../src/plugin/run-process.ts'
-import { REBUILDS_KEY, STATE_KEY, USAGE_KEY } from '../src/plugin/state.ts'
+import { REBUILDS_KEY, STATE_KEY, USAGE_KEY, parseIndexSummary } from '../src/plugin/state.ts'
 import { createWorker, userDataDirFromPluginRoot, type Host } from '../src/plugin/worker.ts'
 
 const PLUGIN_ROOT = join('/plugins', 'ab2web.orca-sonar', 'a'.repeat(64))
@@ -635,4 +635,22 @@ test('the user data folder comes from an installed plugin path on every platform
     'C:\\Users\\me\\AppData\\Roaming\\orca'
   )
   assert.equal(userDataDirFromPluginRoot('/home/me/src/orca-sonar'), undefined)
+})
+
+test("a worktree's share and its repository's shared store both reach the panel", () => {
+  const summary = {
+    exists: true,
+    indexPath: '/data/orca/index/a/store.sqlite',
+    files: 3,
+    symbols: 2,
+    lastIndexedAt: null,
+    sizeBytes: 100
+  }
+
+  assert.deepEqual(parseIndexSummary({ ...summary, storeBytes: 300 }), {
+    ...summary,
+    storeBytes: 300
+  })
+  assert.deepEqual(parseIndexSummary(summary), summary)
+  assert.equal(parseIndexSummary({ ...summary, storeBytes: -1 }), null)
 })

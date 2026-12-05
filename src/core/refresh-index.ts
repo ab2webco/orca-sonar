@@ -60,6 +60,12 @@ export async function refreshIndex(
   workspace: Workspace,
   options: RefreshOptions = {}
 ): Promise<RefreshSummary> {
+  // Recorded first, so prune finds a worktree whose first build was stopped; lookups key on "indexed at".
+  index.run('INSERT OR REPLACE INTO root_meta (root_key, key, value) VALUES (?, ?, ?)', [
+    index.rootKey,
+    ROOT_KEY,
+    workspace.root
+  ])
   const known = indexedFiles(index)
   const skipped = skippedFiles(index)
   const present = await listWorkspaceFiles(workspace)
@@ -145,10 +151,7 @@ export async function refreshIndex(
 
   const now = options.now ?? (() => new Date())
   // Written last: until this worktree has an "indexed at", lookups do not read its paths.
-  index.run('INSERT OR REPLACE INTO root_meta (root_key, key, value) VALUES (?, ?, ?), (?, ?, ?)', [
-    index.rootKey,
-    ROOT_KEY,
-    workspace.root,
+  index.run('INSERT OR REPLACE INTO root_meta (root_key, key, value) VALUES (?, ?, ?)', [
     index.rootKey,
     INDEXED_AT_KEY,
     now().toISOString()

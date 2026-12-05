@@ -151,7 +151,7 @@ export function removeFile(index: IndexStore, path: string): void {
 }
 
 /** Deletes content no path of any worktree points at. */
-function dropUnusedBlob(index: IndexStore, blobId: number): void {
+export function dropUnusedBlob(index: IndexStore, blobId: number): void {
   if (index.all('SELECT 1 FROM paths WHERE blob_id = ? LIMIT 1', [blobId]).length > 0) {
     return
   }

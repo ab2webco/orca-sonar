@@ -64,7 +64,7 @@ function repository(): Repo {
     for (const index of open) {
       index.close()
     }
-    for (const path of worktrees) {
+    for (const path of worktrees.filter((path) => existsSync(path))) {
       git(repo, ['worktree', 'remove', '--force', path])
     }
     rmSync(base, { recursive: true, force: true })
@@ -372,4 +372,101 @@ test('the same content at paths with different symbol rules yields each path its
     assert.deepEqual(await symbols(cwd, 'sharedScript'), ['src/same.ts'])
     assert.deepEqual(await symbols(cwd, 'shared_python'), ['src/same.py'])
   }
+})
+
+test('prune drops a removed worktree from the store and the content only it held, keeping the rest', async () => {
+  const r = repository()
+  await indexJson(r, r.repo)
+  const gone = r.addWorktree('gone')
+  writeFileSync(join(gone, 'src/only-here.ts'), 'export function onlyHere() {}\n')
+  await indexJson(r, gone)
+  git(r.repo, ['worktree', 'remove', '--force', gone])
+
+  const result = await r.run(r.repo, ['prune', '--json'])
+
+  assert.equal(result.code, 0, result.stderr)
+  const { removed } = JSON.parse(result.stdout) as { removed: { root: string }[] }
+  assert.deepEqual(
+    removed.map((entry) => entry.root),
+    [gone]
+  )
+  const { index } = await storeOf(r, r.repo)
+  assert.equal(count(index, 'SELECT COUNT(*) AS n FROM paths'), 3)
+  assert.equal(count(index, 'SELECT COUNT(*) AS n FROM blobs'), 3)
+  assert.equal(count(index, "SELECT COUNT(*) AS n FROM root_meta WHERE value = '" + gone + "'"), 0)
+  assert.equal(
+    count(index, "SELECT COUNT(*) AS n FROM lines_fts WHERE lines_fts MATCH 'onlyHere'"),
+    0
+  )
+  assert.deepEqual(await findJson(r, r.repo, 'betaTwo'), [
+    { path: 'src/beta.ts', line: 1, text: 'export function betaTwo() {}' }
+  ])
+})
+
+test("status gives each worktree its share of the store and the store's size once", async () => {
+  const r = repository()
+  await indexJson(r, r.repo)
+  const second = r.addWorktree('second')
+  await indexJson(r, second)
+  const status = async (cwd: string): Promise<{ sizeBytes: number; storeBytes: number }> =>
+    JSON.parse((await r.run(cwd, ['status', '--json'])).stdout) as {
+      sizeBytes: number
+      storeBytes: number
+    }
+
+  const [first, other] = [await status(r.repo), await status(second)]
+
+  assert.ok(first.storeBytes > 0)
+  assert.equal(other.storeBytes, first.storeBytes)
+  assert.equal(first.sizeBytes, Math.round(first.storeBytes / 2))
+  assert.equal(other.sizeBytes, first.sizeBytes)
+})
+
+test('usage counts every worktree the store holds', async () => {
+  const r = repository()
+  await indexJson(r, r.repo)
+  await indexJson(r, r.addWorktree('second'))
+  await indexJson(r, r.addWorktree('third'))
+
+  const usage = JSON.parse((await r.run(r.repo, ['usage', '--json'])).stdout) as {
+    workspacesIndexed: number
+  }
+
+  assert.equal(usage.workspacesIndexed, 3)
+})
+
+test('a worktree whose first build was stopped and whose folder is gone is pruned from the store', async () => {
+  const r = repository()
+  await indexJson(r, r.repo)
+  const gone = r.addWorktree('stopped')
+  writeFileSync(join(gone, 'src/only-here.ts'), 'export function onlyHere() {}\n')
+  const { index } = await storeOf(r, gone)
+  // Killed right after its first batch committed: paths written, no "indexed at".
+  let depth = 0
+  const killed: IndexStore = {
+    ...index,
+    transaction: (work) => {
+      depth++
+      try {
+        index.transaction(work)
+      } finally {
+        depth--
+      }
+      if (depth === 0) {
+        throw new Error('killed')
+      }
+    }
+  }
+  await assert.rejects(refreshIndex(killed, await resolveWorkspace(gone)), /killed/)
+  assert.equal(count(index, 'SELECT COUNT(*) AS n FROM paths'), 7)
+  git(r.repo, ['worktree', 'remove', '--force', gone])
+
+  assert.equal((await r.run(r.repo, ['prune', '--json'])).code, 0)
+
+  assert.equal(count(index, 'SELECT COUNT(*) AS n FROM paths'), 3)
+  assert.equal(count(index, 'SELECT COUNT(*) AS n FROM blobs'), 3)
+  assert.equal(
+    count(index, "SELECT COUNT(*) AS n FROM lines_fts WHERE lines_fts MATCH 'onlyHere'"),
+    0
+  )
 })
