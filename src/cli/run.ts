@@ -1,4 +1,5 @@
-import { resolve } from 'node:path'
+import { existsSync, mkdirSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { indexFilePath, resolveUserDataDir, type Environment } from '../core/index-location.ts'
 import { readIndexStatus, type IndexStatus } from '../core/index-status.ts'
 import { openIndex, type IndexStore } from '../core/index-store.ts'
@@ -12,6 +13,7 @@ import { tryRefreshLock, waitForRefreshLock } from '../core/refresh-lock.ts'
 import { grepOutputBytes, readBytes } from '../core/savings.ts'
 import { lookUpLines, lookUpSymbols, type Freshness } from '../core/fresh-lookup.ts'
 import { recordQuery, summarizeUsage } from '../core/usage.ts'
+import { seedFromSibling } from '../core/seed-index.ts'
 import { resolveWorkspace, type Workspace } from '../core/workspace.ts'
 import { parseInvocation, UsageError, type Invocation } from './arguments.ts'
 
@@ -159,7 +161,12 @@ export async function runCli(argv: readonly string[], context: CliContext): Prom
     if (invocation.command === 'status') {
       return reportStatus(invocation, { workspace, indexPath, locale, context })
     }
-    const index = openIndex(indexPath)
+    if (invocation.command === 'index') {
+      return await runIndex(invocation, { workspace, indexPath, say, context })
+    }
+    const lookup = invocation.command === 'find' || invocation.command === 'symbol'
+    // A lookup never creates the index, so its first build can start from another worktree's.
+    const index = openIndex(lookup && !existsSync(indexPath) ? ':memory:' : indexPath)
     try {
       return await execute(invocation, {
         index,
@@ -178,6 +185,51 @@ export async function runCli(argv: readonly string[], context: CliContext): Prom
     context.stderr(`${say(key, { message })}\n`)
     return EXIT_FAILURE
   }
+}
+
+interface IndexRun {
+  readonly workspace: Workspace
+  readonly indexPath: string
+  readonly say: (key: MessageKey, values?: MessageValues) => string
+  readonly context: CliContext
+}
+
+/** `index`: the lock comes first, so only its holder may start the index from another worktree's. */
+async function runIndex(invocation: Invocation, run: IndexRun): Promise<number> {
+  const { workspace, indexPath, say, context } = run
+  // The lock file lives beside the index, whose folder a first build has not made yet.
+  mkdirSync(dirname(indexPath), { recursive: true })
+  // A background update never queues: the process holding the index brings it up to date.
+  const lock = invocation.background
+    ? tryRefreshLock(indexPath)
+    : await waitForRefreshLock(indexPath, {
+        timeoutMs: INDEX_LOCK_WAIT_MS,
+        pollMs: INDEX_LOCK_POLL_MS
+      })
+  if (lock === null) {
+    return skipBackground(invocation, context, say, 'busy')
+  }
+  let summary: RefreshSummary
+  try {
+    seedFromSibling(indexPath)
+    const index = openIndex(indexPath)
+    try {
+      summary = await refreshIndex(index, workspace)
+    } finally {
+      index.close()
+    }
+  } finally {
+    lock.release()
+  }
+  const text = say('indexed', {
+    indexed: summary.indexed,
+    unchanged: summary.unchanged,
+    removed: summary.removed
+  })
+  context.stdout(
+    invocation.json ? `${JSON.stringify({ command: 'index', ...summary }, null, 2)}\n` : `${text}\n`
+  )
+  return EXIT_OK
 }
 
 function skipBackground(
@@ -275,34 +327,6 @@ async function execute(invocation: Invocation, execution: Execution): Promise<nu
 
   if (invocation.command === 'install') {
     emit({ command: 'install', indexPath }, say('installed', { path: indexPath }))
-    return EXIT_OK
-  }
-
-  if (invocation.command === 'index') {
-    // A background update never queues: the process holding the index brings it up to date.
-    const lock = invocation.background
-      ? tryRefreshLock(indexPath)
-      : await waitForRefreshLock(indexPath, {
-          timeoutMs: INDEX_LOCK_WAIT_MS,
-          pollMs: INDEX_LOCK_POLL_MS
-        })
-    if (lock === null) {
-      return skipBackground(invocation, context, say, 'busy')
-    }
-    let summary: RefreshSummary
-    try {
-      summary = await refreshIndex(index, workspace)
-    } finally {
-      lock.release()
-    }
-    emit(
-      { command: 'index', ...summary },
-      say('indexed', {
-        indexed: summary.indexed,
-        unchanged: summary.unchanged,
-        removed: summary.removed
-      })
-    )
     return EXIT_OK
   }
 

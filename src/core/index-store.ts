@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite'
 
-export const SCHEMA_VERSION = 4
+export const SCHEMA_VERSION = 5
 
 /**
  * A line's FTS rowid is `file id * LINE_SPAN + line number`, so the index keeps
@@ -23,7 +23,10 @@ CREATE TABLE IF NOT EXISTS skipped_files (
 `
 
 /** What brings an index from each older version to the next, without rebuilding it. */
-const UPGRADES: ReadonlyMap<number, string> = new Map([[3, SKIPPED_FILES]])
+const UPGRADES: ReadonlyMap<number, string> = new Map([
+  [3, SKIPPED_FILES],
+  [4, 'ALTER TABLE files ADD COLUMN hash TEXT;']
+])
 
 function canUpgrade(version: number): boolean {
   if (version <= 0 || version >= SCHEMA_VERSION) {
@@ -44,7 +47,9 @@ CREATE TABLE IF NOT EXISTS files (
   id INTEGER PRIMARY KEY,
   path TEXT NOT NULL UNIQUE,
   mtime_ms REAL NOT NULL,
-  size INTEGER NOT NULL
+  size INTEGER NOT NULL,
+  -- Git's blob id of the content, so a file with a new stamp but the same content is not rewritten.
+  hash TEXT
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS lines_fts USING fts5(text, ${TOKENIZER}, columnsize = 0);
 CREATE TABLE IF NOT EXISTS symbols (

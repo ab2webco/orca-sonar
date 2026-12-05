@@ -154,6 +154,8 @@ async function run(
 
 test('find and symbol record a query without its text, and usage --json reports it', async () => {
   const now = at('2026-10-26')
+  // A lookup alone creates no index; the count is of indexes built.
+  await run(['index'], now)
   const found = await run(['find', 'addToCart'], now)
   await run(['symbol', 'addToCart', '--json'], now)
   await run(['find', 'zzzz'], now)

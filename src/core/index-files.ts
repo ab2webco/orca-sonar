@@ -8,18 +8,35 @@ export interface FileRecord {
   readonly path: string
   readonly mtimeMs: number
   readonly size: number
+  /** Git's blob id of the content; null when unknown. */
+  readonly hash?: string | null
 }
 
-type FileStamps = Map<string, { mtimeMs: number; size: number }>
+type FileStamps = Map<string, { mtimeMs: number; size: number; hash: string | null }>
 
 function stamps(index: IndexStore, table: 'files' | 'skipped_files'): FileStamps {
   const records: FileStamps = new Map()
-  for (const row of index.all(`SELECT path, mtime_ms, size FROM ${table}`)) {
+  const hash = table === 'files' ? 'hash' : 'NULL AS hash'
+  for (const row of index.all(`SELECT path, mtime_ms, size, ${hash} FROM ${table}`)) {
     if (typeof row.path === 'string') {
-      records.set(row.path, { mtimeMs: Number(row.mtime_ms), size: Number(row.size) })
+      records.set(row.path, {
+        mtimeMs: Number(row.mtime_ms),
+        size: Number(row.size),
+        hash: typeof row.hash === 'string' ? row.hash : null
+      })
     }
   }
   return records
+}
+
+/** Records a new stamp (and the hash, when known) for an indexed file whose content is unchanged. */
+export function restampFile(index: IndexStore, file: FileRecord): void {
+  index.run('UPDATE files SET mtime_ms = ?, size = ?, hash = coalesce(?, hash) WHERE path = ?', [
+    file.mtimeMs,
+    file.size,
+    file.hash ?? null,
+    file.path
+  ])
 }
 
 export function indexedFiles(index: IndexStore): FileStamps {
@@ -55,10 +72,11 @@ export function replaceFile(
 ): void {
   index.transaction(() => {
     removeFile(index, file.path)
-    const fileId = index.run('INSERT INTO files (path, mtime_ms, size) VALUES (?, ?, ?)', [
+    const fileId = index.run('INSERT INTO files (path, mtime_ms, size, hash) VALUES (?, ?, ?, ?)', [
       file.path,
       file.mtimeMs,
-      file.size
+      file.size,
+      file.hash ?? null
     ])
     lines.forEach((text, offset) => {
       const lineNo = offset + 1
