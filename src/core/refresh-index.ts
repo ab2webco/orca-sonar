@@ -12,7 +12,7 @@ import {
   type FileRecord
 } from './index-files.ts'
 import type { IndexStore } from './index-store.ts'
-import { extractSymbols } from './symbols.ts'
+import { extractSymbols, symbolRulesId } from './symbols.ts'
 import { listWorkspaceFiles } from './file-walk.ts'
 import type { Workspace } from './workspace.ts'
 
@@ -89,7 +89,8 @@ export async function refreshIndex(
       : new Map<string, string>()
 
   /** Content this path or another worktree already stored under `hash` is kept, not read again. */
-  const sameContent = (file: FileRecord, hash: string): boolean => {
+  const sameContent = (file: FileRecord, blobId: string): boolean => {
+    const hash = `${blobId}:${symbolRulesId(file.path)}`
     if (known.get(file.path)?.hash === hash) {
       restampFile(index, file)
     } else if (!linkFile(index, { ...file, hash })) {
@@ -112,10 +113,11 @@ export async function refreshIndex(
       skipFile(index, file)
       return
     }
-    const hash = blobHash(content)
-    if (sameContent(file, hash)) {
+    const blobId = blobHash(content)
+    if (sameContent(file, blobId)) {
       return
     }
+    const hash = `${blobId}:${symbolRulesId(file.path)}`
     const lines = content.toString('utf8').split(/\r?\n/)
     replaceFile(index, { ...file, hash }, lines, extractSymbols(file.path, lines))
     indexed++

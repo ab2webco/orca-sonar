@@ -350,3 +350,26 @@ test("a worktree's old index file answers until the store has the worktree, then
   await indexJson(r, r.repo)
   assert.equal(existsSync(paths.legacy), false)
 })
+
+test('the same content at paths with different symbol rules yields each path its own symbols', async () => {
+  const r = repository()
+  const text = 'export function sharedScript() {}\ndef shared_python():\n'
+  for (const path of ['src/same.py', 'src/same.ts', 'notes.md']) {
+    writeFileSync(join(r.repo, path), text)
+  }
+  git(r.repo, ['add', '.'])
+  git(r.repo, ['commit', '--quiet', '-m', 'same content'])
+  await indexJson(r, r.repo)
+  const other = r.addWorktree('other')
+  await indexJson(r, other)
+  const symbols = async (cwd: string, name: string): Promise<unknown[]> => {
+    const result = await r.run(cwd, ['symbol', name, '--json'])
+    assert.equal(result.code, 0, result.stderr)
+    return (JSON.parse(result.stdout) as { results: { path: string }[] }).results.map((s) => s.path)
+  }
+
+  for (const cwd of [r.repo, other]) {
+    assert.deepEqual(await symbols(cwd, 'sharedScript'), ['src/same.ts'])
+    assert.deepEqual(await symbols(cwd, 'shared_python'), ['src/same.py'])
+  }
+})
