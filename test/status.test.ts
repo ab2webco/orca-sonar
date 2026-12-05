@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { runCli, type CliContext } from '../src/cli/run.ts'
-import { openIndex } from '../src/core/index-store.ts'
-import { readIndexStatus } from '../src/core/index-status.ts'
+import { DEFAULT_ROOT_KEY, openIndex } from '../src/core/index-store.ts'
+import { readIndexStatus, readWorkspaceStatus } from '../src/core/index-status.ts'
 import { refreshIndex } from '../src/core/refresh-index.ts'
 import { resolveWorkspace } from '../src/core/workspace.ts'
 
@@ -70,7 +70,11 @@ test('status of an index counts files and symbols and sums the WAL files', async
       now: () => new Date('2026-10-26T08:30:00.000Z')
     })
 
-    const status = readIndexStatus(indexPath)
+    const status = readWorkspaceStatus({
+      store: indexPath,
+      legacy: join(base, 'built', 'none.sqlite'),
+      rootKey: DEFAULT_ROOT_KEY
+    })
 
     assert.equal(status.exists, true)
     assert.equal(status.files, 1)

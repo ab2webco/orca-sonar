@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { indexFilePath, resolveUserDataDir, type Environment } from '../core/index-location.ts'
-import { readIndexStatus, type IndexStatus } from '../core/index-status.ts'
+import { resolveUserDataDir, type Environment } from '../core/index-location.ts'
+import { readWorkspaceStatus, type IndexStatus } from '../core/index-status.ts'
 import { openIndex, type IndexStore } from '../core/index-store.ts'
 import { resolveLocale, type Locale } from '../core/locale.ts'
 import { readPreferences } from '../core/preferences.ts'
@@ -13,7 +13,12 @@ import { tryRefreshLock, waitForRefreshLock } from '../core/refresh-lock.ts'
 import { grepOutputBytes, readBytes } from '../core/savings.ts'
 import { lookUpLines, lookUpSymbols, type Freshness } from '../core/fresh-lookup.ts'
 import { recordQuery, summarizeUsage } from '../core/usage.ts'
-import { seedFromSibling } from '../core/seed-index.ts'
+import {
+  indexPaths,
+  openForLookup,
+  retireLegacy,
+  type IndexPaths
+} from '../core/workspace-index.ts'
 import { resolveWorkspace, type Workspace } from '../core/workspace.ts'
 import { parseInvocation, UsageError, type Invocation } from './arguments.ts'
 
@@ -153,20 +158,16 @@ export async function runCli(argv: readonly string[], context: CliContext): Prom
 
   try {
     const workspace = await resolveWorkspace(resolve(context.cwd, invocation.root ?? '.'))
-    const indexPath = indexFilePath({
-      userDataDir,
-      repoId: workspace.repoId,
-      rootKey: workspace.rootKey
-    })
+    const paths = indexPaths(userDataDir, workspace)
+    const indexPath = paths.store
     if (invocation.command === 'status') {
-      return reportStatus(invocation, { workspace, indexPath, locale, context })
+      return reportStatus(invocation, { workspace, paths, locale, context })
     }
     if (invocation.command === 'index') {
-      return await runIndex(invocation, { workspace, indexPath, say, context })
+      return await runIndex(invocation, { workspace, paths, say, context })
     }
     const lookup = invocation.command === 'find' || invocation.command === 'symbol'
-    // A lookup never creates the index, so its first build can start from another worktree's.
-    const index = openIndex(lookup && !existsSync(indexPath) ? ':memory:' : indexPath)
+    const index = lookup ? openForLookup(paths) : openIndex(paths.store, paths.rootKey)
     try {
       return await execute(invocation, {
         index,
@@ -189,15 +190,16 @@ export async function runCli(argv: readonly string[], context: CliContext): Prom
 
 interface IndexRun {
   readonly workspace: Workspace
-  readonly indexPath: string
+  readonly paths: IndexPaths
   readonly say: (key: MessageKey, values?: MessageValues) => string
   readonly context: CliContext
 }
 
 /** `index`: the lock comes first, so only its holder may start the index from another worktree's. */
 async function runIndex(invocation: Invocation, run: IndexRun): Promise<number> {
-  const { workspace, indexPath, say, context } = run
-  // The lock file lives beside the index, whose folder a first build has not made yet.
+  const { workspace, paths, say, context } = run
+  const indexPath = paths.store
+  // The lock file lives beside the store, whose folder a first build has not made yet.
   mkdirSync(dirname(indexPath), { recursive: true })
   // A background update never queues: the process holding the index brings it up to date.
   const lock = invocation.background
@@ -211,13 +213,13 @@ async function runIndex(invocation: Invocation, run: IndexRun): Promise<number> 
   }
   let summary: RefreshSummary
   try {
-    seedFromSibling(indexPath)
-    const index = openIndex(indexPath)
+    const index = openIndex(indexPath, paths.rootKey)
     try {
       summary = await refreshIndex(index, workspace)
     } finally {
       index.close()
     }
+    retireLegacy(paths)
   } finally {
     lock.release()
   }
@@ -264,12 +266,7 @@ type RootStatus =
 async function statusOf(root: string, userDataDir: string): Promise<RootStatus> {
   try {
     const workspace = await resolveWorkspace(root)
-    const indexPath = indexFilePath({
-      userDataDir,
-      repoId: workspace.repoId,
-      rootKey: workspace.rootKey
-    })
-    return { root, ...readIndexStatus(indexPath) }
+    return { root, ...readWorkspaceStatus(indexPaths(userDataDir, workspace)) }
   } catch (error) {
     return { root, error: error instanceof Error ? error.message : String(error) }
   }
@@ -277,15 +274,15 @@ async function statusOf(root: string, userDataDir: string): Promise<RootStatus> 
 
 interface StatusReport {
   readonly workspace: Workspace
-  readonly indexPath: string
+  readonly paths: IndexPaths
   readonly locale: Locale
   readonly context: CliContext
 }
 
 /** Read-only: never opens the index for writing, so a missing index stays missing. */
 function reportStatus(invocation: Invocation, report: StatusReport): number {
-  const { workspace, indexPath, locale, context } = report
-  const status = readIndexStatus(indexPath)
+  const { workspace, paths, locale, context } = report
+  const status = readWorkspaceStatus(paths)
   if (invocation.json) {
     context.stdout(
       `${JSON.stringify({ command: 'status', root: workspace.root, ...status }, null, 2)}\n`
@@ -299,7 +296,7 @@ function reportStatus(invocation: Invocation, report: StatusReport): number {
         symbols: status.symbols,
         lastIndexedAt: status.lastIndexedAt ?? translate(locale, 'neverIndexed'),
         size: status.sizeBytes,
-        path: indexPath
+        path: status.indexPath
       })
     : translate(locale, 'statusMissing', { root: workspace.root })
   context.stdout(`${text}\n`)

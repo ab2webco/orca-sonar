@@ -73,6 +73,12 @@ function rulesFor(path: string): readonly Rule[] {
   return []
 }
 
+/** Which symbol rules a path gets: shared content is keyed by it too, as the same text yields other symbols under other rules. */
+export function symbolRulesId(path: string): string {
+  const rules = rulesFor(path)
+  return rules === SCRIPT_RULES ? 'script' : rules === PYTHON_RULES ? 'python' : 'none'
+}
+
 export function extractSymbols(path: string, lines: readonly string[]): CodeSymbol[] {
   const rules = rulesFor(path)
   const symbols: CodeSymbol[] = []

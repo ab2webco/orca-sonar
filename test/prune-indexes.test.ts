@@ -9,6 +9,7 @@ import { openIndex } from '../src/core/index-store.ts'
 import { pruneIndexes } from '../src/core/prune-indexes.ts'
 import { refreshIndex } from '../src/core/refresh-index.ts'
 import { tryRefreshLock } from '../src/core/refresh-lock.ts'
+import { indexPaths } from '../src/core/workspace-index.ts'
 import { resolveWorkspace } from '../src/core/workspace.ts'
 
 function sandbox(): { base: string; userData: string } {
@@ -29,8 +30,8 @@ async function indexedWorkspace(
   mkdirSync(root)
   writeFileSync(join(root, 'cart.ts'), 'export function addToCart() {}\n')
   const workspace = await resolveWorkspace(root)
-  const path = indexFilePath({ userDataDir: userData, ...workspace })
-  const index = openIndex(path)
+  const path = indexPaths(userData, workspace).store
+  const index = openIndex(path, workspace.rootKey)
   try {
     await refreshIndex(index, workspace)
   } finally {

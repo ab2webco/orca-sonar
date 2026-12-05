@@ -89,7 +89,7 @@ test('a build stopped partway keeps its committed batches, and the next refresh 
   const dying: IndexStore = {
     ...first,
     run: (sql, params) => {
-      if (sql.startsWith('INSERT INTO files') && ++inserted > REFRESH_BATCH_FILES + 3) {
+      if (sql.startsWith('INSERT INTO blobs') && ++inserted > REFRESH_BATCH_FILES + 3) {
         throw new Error('killed')
       }
       return first.run(sql, params)

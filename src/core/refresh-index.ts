@@ -4,6 +4,7 @@ import { blobHash, cleanBlobIds } from './content-hash.ts'
 import {
   indexedFiles,
   removeFile,
+  linkFile,
   replaceFile,
   restampFile,
   skipFile,
@@ -11,7 +12,7 @@ import {
   type FileRecord
 } from './index-files.ts'
 import type { IndexStore } from './index-store.ts'
-import { extractSymbols } from './symbols.ts'
+import { extractSymbols, symbolRulesId } from './symbols.ts'
 import { listWorkspaceFiles } from './file-walk.ts'
 import type { Workspace } from './workspace.ts'
 
@@ -33,12 +34,9 @@ export const INDEXED_AT_KEY = 'indexed_at'
 /** The `meta` key holding the workspace root the index belongs to; its file name is only a hash. */
 export const ROOT_KEY = 'root'
 
-/** The `meta` key set once git's blob ids filled the hashes an index from before hashes lacked. */
-const HASHES_FILLED_KEY = 'hashes_filled'
-
 /**
- * Stamps changed past this many files (a checkout, or an index copied from another worktree) are
- * matched with git's blob ids first, which costs one git call instead of reading the files.
+ * Past this many files to read (a checkout, or a new worktree), git's blob ids are asked for
+ * first, so files whose content the store already holds are linked without being read.
  */
 export const GIT_HASH_MIN_FILES = 64
 
@@ -74,41 +72,38 @@ export async function refreshIndex(
     const stat = statSync(absolute, { throwIfNoEntry: false })
     return stat?.isFile() ? [{ path, absolute, mtimeMs: stat.mtimeMs, size: stat.size }] : []
   })
-  const moved = stats.filter((file) => {
-    const record = known.get(file.path)
-    return record !== undefined && (record.mtimeMs !== file.mtimeMs || record.size !== file.size)
-  })
-  const unhashed = [...known.values()].some((record) => record.hash === null)
-  const askGit =
-    workspace.kind === 'git' &&
-    (moved.length > GIT_HASH_MIN_FILES || (unhashed && readMeta(index, HASHES_FILLED_KEY) === null))
-  const blobs = askGit ? await cleanBlobIds(workspace.root) : new Map<string, string>()
-
   const changed: { readonly absolute: string; readonly file: FileRecord }[] = []
-  const restamped: FileRecord[] = []
   for (const { path, absolute, mtimeMs, size } of stats) {
     seen.add(path)
     const record = known.get(path)
-    const blob = blobs.get(path)
+    const skip = skipped.get(path)
     if (record?.mtimeMs === mtimeMs && record.size === size) {
       unchanged++
-      if (record.hash === null && blob !== undefined) {
-        restamped.push({ path, mtimeMs, size, hash: blob })
-      }
-      continue
-    }
-    if (record?.hash != null && record.hash === blob) {
-      unchanged++
-      restamped.push({ path, mtimeMs, size })
-      continue
-    }
-    const skip = skipped.get(path)
-    if (skip?.mtimeMs !== mtimeMs || skip.size !== size) {
+    } else if (skip?.mtimeMs !== mtimeMs || skip.size !== size) {
       changed.push({ absolute, file: { path, mtimeMs, size } })
     }
   }
+  const blobs =
+    workspace.kind === 'git' && changed.length > GIT_HASH_MIN_FILES
+      ? await cleanBlobIds(workspace.root)
+      : new Map<string, string>()
 
+  /** Content this path or another worktree already stored under `hash` is kept, not read again. */
+  const sameContent = (file: FileRecord, blobId: string): boolean => {
+    const hash = `${blobId}:${symbolRulesId(file.path)}`
+    if (known.get(file.path)?.hash === hash) {
+      restampFile(index, file)
+    } else if (!linkFile(index, { ...file, hash })) {
+      return false
+    }
+    unchanged++
+    return true
+  }
   const write = ({ absolute, file }: (typeof changed)[number]): void => {
+    const blob = blobs.get(file.path)
+    if (blob !== undefined && sameContent(file, blob)) {
+      return
+    }
     if (file.size > MAX_FILE_BYTES) {
       skipFile(index, file)
       return
@@ -118,22 +113,14 @@ export async function refreshIndex(
       skipFile(index, file)
       return
     }
-    const hash = blobHash(content)
-    if (known.get(file.path)?.hash === hash) {
-      restampFile(index, file)
-      unchanged++
+    const blobId = blobHash(content)
+    if (sameContent(file, blobId)) {
       return
     }
+    const hash = `${blobId}:${symbolRulesId(file.path)}`
     const lines = content.toString('utf8').split(/\r?\n/)
     replaceFile(index, { ...file, hash }, lines, extractSymbols(file.path, lines))
     indexed++
-  }
-  if (restamped.length > 0) {
-    index.transaction(() => {
-      for (const file of restamped) {
-        restampFile(index, file)
-      }
-    })
   }
   // Only files that changed are written, so an unchanged tree opens no transaction at all.
   for (let start = 0; start < changed.length; start += REFRESH_BATCH_FILES) {
@@ -157,15 +144,15 @@ export async function refreshIndex(
   }
 
   const now = options.now ?? (() => new Date())
-  index.run('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?), (?, ?)', [
-    INDEXED_AT_KEY,
-    now().toISOString(),
+  // Written last: until this worktree has an "indexed at", lookups do not read its paths.
+  index.run('INSERT OR REPLACE INTO root_meta (root_key, key, value) VALUES (?, ?, ?), (?, ?, ?)', [
+    index.rootKey,
     ROOT_KEY,
-    workspace.root
+    workspace.root,
+    index.rootKey,
+    INDEXED_AT_KEY,
+    now().toISOString()
   ])
-  if (askGit) {
-    index.run('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', [HASHES_FILLED_KEY, '1'])
-  }
   if (changed.length > 0 || removed > 0) {
     // A batch's last segment merge frees pages nothing reuses; a no-op without auto_vacuum.
     index.exec('PRAGMA incremental_vacuum')

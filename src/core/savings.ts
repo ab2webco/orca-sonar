@@ -42,10 +42,11 @@ export function grepOutputBytes(index: IndexStore, query: string, cap = GREP_LIN
   }
   const [row] = index.all(
     `SELECT COALESCE(SUM(
-              LENGTH(CAST(f.path AS BLOB)) + LENGTH(CAST(m.rowid % ${SPAN} AS TEXT)) +
+              LENGTH(CAST(m.path AS BLOB)) + LENGTH(CAST(m.rowid % ${SPAN} AS TEXT)) +
               LENGTH(CAST(m.text AS BLOB)) + 3), 0) AS bytes
-       FROM (SELECT rowid, text FROM lines_fts WHERE lines_fts MATCH ? LIMIT ?) AS m
-       JOIN files AS f ON f.id = m.rowid / ${SPAN}`,
+       FROM (SELECT lines_fts.rowid AS rowid, lines_fts.text AS text, files.path AS path
+               FROM lines_fts JOIN files ON files.id = lines_fts.rowid / ${SPAN}
+              WHERE lines_fts MATCH ? LIMIT ?) AS m`,
     [expression, cap]
   )
   return Number(row?.bytes ?? 0)
