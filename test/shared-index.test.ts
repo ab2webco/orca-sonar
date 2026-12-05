@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { runCli, type CliContext } from '../src/cli/run.ts'
+import { blobHash } from '../src/core/content-hash.ts'
 import { openIndex } from '../src/core/index-store.ts'
 import { refreshIndex } from '../src/core/refresh-index.ts'
 import { resolveWorkspace } from '../src/core/workspace.ts'
@@ -194,4 +195,19 @@ test('an index built before hashes were kept takes them from git on its next upd
   assert.deepEqual(await indexJson(r, r.repo), { indexed: 0, unchanged: 3, removed: 0 })
   const fresh = r.addWorktree('fresh')
   assert.deepEqual(await indexJson(r, fresh), { indexed: 0, unchanged: 3, removed: 0 })
+})
+
+test("the content hash is git's blob id, with CRLF line ends counted as LF as git stores them", () => {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'orca-sonar-hash-')))
+  after(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const text = 'export const one = 1\nexport const two = 2\n'
+  writeFileSync(join(dir, 'lf.ts'), text)
+
+  const gitId = git(dir, ['hash-object', '--no-filters', 'lf.ts']).trim()
+
+  assert.equal(blobHash(Buffer.from(text)), gitId)
+  assert.equal(blobHash(Buffer.from(text.replaceAll('\n', '\r\n'))), gitId)
+  assert.notEqual(blobHash(Buffer.from(text.replace('two', 'tw0'))), gitId)
 })
