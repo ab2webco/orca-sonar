@@ -37,6 +37,8 @@ interface Repo {
   readonly userData: string
   /** Roots a lookup asked to update in the background. */
   readonly started: string[]
+  /** Closed before the folder is removed: Windows will not delete an open file. */
+  readonly open: IndexStore[]
 }
 
 const FILES: Readonly<Record<string, string>> = {
@@ -57,7 +59,11 @@ function repository(): Repo {
   git(repo, ['add', '.'])
   git(repo, ['commit', '--quiet', '-m', 'initial'])
   const worktrees: string[] = []
+  const open: IndexStore[] = []
   after(() => {
+    for (const index of open) {
+      index.close()
+    }
     for (const path of worktrees) {
       git(repo, ['worktree', 'remove', '--force', path])
     }
@@ -92,7 +98,7 @@ function repository(): Repo {
     worktrees.push(path)
     return path
   }
-  return { base, repo, run, addWorktree, userData, started }
+  return { base, repo, run, addWorktree, userData, started, open }
 }
 
 interface IndexSummary {
@@ -206,9 +212,7 @@ test("the content hash is git's blob id, with CRLF line ends counted as LF as gi
 async function storeOf(r: Repo, cwd: string): Promise<{ paths: IndexPaths; index: IndexStore }> {
   const paths = indexPaths(r.userData, await resolveWorkspace(cwd))
   const index = openIndex(paths.store, paths.rootKey)
-  after(() => {
-    index.close()
-  })
+  r.open.push(index)
   return { paths, index }
 }
 
